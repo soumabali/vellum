@@ -1,0 +1,189 @@
+# Vellum
+
+A personal studio for chat-driven HTML slide presentations with reusable design systems.
+
+You create design systems (colors, type, logo, layout rhythm, motion, chart and icon style), start a
+presentation from one, then describe the deck in a chat. The model returns **JSON patches** to a versioned
+presentation document; a fixed renderer turns that document into a polished, animated HTML deck. Publish
+gives the deck an unlisted public URL that is never meant to be indexed.
+
+Stack: **Hono** (API on Cloudflare Workers) · **React + Vite** (studio) · **Drizzle** (Postgres; Neon in production) ·
+**R2** (published HTML, uploads; simulated locally) · OpenAI-compatible AI providers.
+
+---
+
+## Run it locally
+
+Requirements: Node 22+ (tested with Node 24). No Cloudflare or Neon account needed.
+
+```bash
+npm install
+cp .dev.vars.example .dev.vars
+npm run keygen            # paste the output into APP_ENCRYPTION_KEY in .dev.vars
+
+# 1. Postgres (pick one)
+npm run db:local          # embedded Postgres 17 on 127.0.0.1:54329, data in ./.local-pg (keep it running)
+# or: docker compose up -d db
+
+# 2. Schema + asset/layout/motion registries
+npm run db:setup          # = drizzle migrations + install all packs under ./packs
+
+# 3. App (Vite + the real Workers runtime via @cloudflare/vite-plugin)
+npm run dev               # http://127.0.0.1:8787
+```
+
+Open http://127.0.0.1:8787 and create the owner account. **The first account becomes admin, and
+registration closes after it** (set `REGISTRATION_OPEN=true` in `wrangler.jsonc` vars to reopen).
+
+### Using an AI provider
+
+Go to **Settings** and enter the model name, base URL and API token of any OpenAI-compatible API
+(for example `gpt-6-luna` and `https://api.openai.com/v1`). Saving runs a small test request; if it fails,
+nothing is saved and the provider's error is shown. The token is encrypted with `APP_ENCRYPTION_KEY`
+(AES-256-GCM), never returned to the browser (only the last 4 characters), never logged and never
+included in published HTML.
+
+**No key yet?** Two options:
+
+- In the studio, sending a message shows "AI is not configured" with an **Insert sample deck** button, so
+  you can try the renderer, undo, save and publish without any provider.
+- Run the bundled mock provider: `npm run mock:openai`, then in Settings use base URL
+  `http://127.0.0.1:8788/v1`, model `mock-luna`, token `sk-test-local`. It speaks the real Chat Completions /
+  Responses wire format (including function calling), so it exercises the real client code.
+
+### Tests
+
+```bash
+npm run mock:openai &      # in another terminal, with npm run dev running
+node scripts/e2e.mjs       # 29 end-to-end checks: auth, settings test, design system, snapshot,
+                           # chat create + patch, undo/redo, save, publish, noindex, draft privacy
+python scripts/ui-shots.py <presentationId> <slug> <designSystemId> <outdir>   # Playwright UI walkthrough
+npm run typecheck          # (tsc -p tsconfig.worker.json && tsc -p tsconfig.app.json)
+```
+
+---
+
+## Environment
+
+| Variable | Where | Purpose |
+|---|---|---|
+| `DATABASE_URL` | `.dev.vars` / `wrangler secret` | Postgres connection string (local or Neon). |
+| `APP_ENCRYPTION_KEY` | `.dev.vars` / `wrangler secret` | 32 random bytes, base64. Encrypts per-user AI tokens. Rotating it means users re-enter tokens. |
+| `REGISTRATION_OPEN` | `wrangler.jsonc` vars | `"true"` re-opens self-service sign-up after the first user. |
+| `BLOCK_KNOWN_CRAWLERS` | `wrangler.jsonc` vars | `"true"` returns 403 to known search/AI crawler user agents (`src/worker/middleware/crawlers.ts`). |
+| `BUCKET` | R2 binding | Published decks, uploads. Simulated by Miniflare in `.wrangler/state` locally. |
+| `HYPERDRIVE` | optional binding | If present, the DB client uses it instead of `DATABASE_URL`. |
+
+Node scripts (`db:migrate`, `packs:install`) read `.dev.vars` too.
+
+---
+
+## How it works
+
+### Data model (`src/worker/db/schema.ts`, migrations in `drizzle/`)
+Multi-user ready from day one, although the MVP is single-user:
+
+- `users` (role `user|admin`, nullable `password_hash` for OAuth-only accounts, `is_active`, `email_verified_at`),
+  `oauth_accounts` (unique `provider + provider_user_id`; Google later), `sessions` (DB sessions, token hashed).
+- `ai_settings` (1:1 per user: model, base URL, encrypted token, last4, `api_mode`, `capabilities`).
+- `design_systems` + `design_system_assets` (R2 keys for logos/textures).
+- `presentations` (`design_snapshot`, `document` JSON with `schema_version`, globally unique `slug`,
+  `status draft|public`, revision pointer, running `chat_summary`, published key/time),
+  `presentation_revisions`, `presentation_messages`, `presentation_files`.
+- Registries: `asset_packs` + `assets` (kind enum: icon, illustration, chart, animation, pattern, font, sound, image, logo),
+  `layouts`, `motion_presets`.
+- Every user-owned row has `user_id` and every query filters by it. Nothing in R2 is deleted by FK cascades.
+
+### Design systems → snapshot
+Tokens are validated by `src/shared/tokens.ts` (no free-form CSS). Creating a presentation copies the system's
+tokens into `presentations.design_snapshot`. Chat can tweak that copy (`set_tokens`) without touching the shared
+system; editing the system later does not change existing decks.
+
+### Document, patches, revisions
+`src/shared/document.ts` defines the v1 document (`schema_version: 1`) and `migrateDocument()` for future
+versions. The model returns `{reply, ops[]}` (`set_title`, `add_slide`, `update_slide`, `replace_slide`,
+`remove_slide`, `move_slide`, `set_tokens`); `src/shared/patch.ts` validates and applies them as a pure function.
+Every successful apply writes a revision; undo/redo move a pointer (no model call). "Save" writes a named checkpoint.
+
+### Renderer (`src/shared/render/`)
+11 layouts (title, section, content, two/three columns, image + text, quote, big numbers, chart, comparison,
+timeline, closing), themed by tokens through CSS variables. Built-in SVG charts (bar, horizontal bar, line, area,
+donut) animate with CSS; stats count up; slide transitions use the Web Animations API with presets from the motion
+registry; element entrances are staggered. `prefers-reduced-motion` disables all of it. A print stylesheet outputs
+one slide per page. The deck runtime is inline and dependency-free; Chart.js / Lottie scripts are only included
+when a deck uses them.
+
+### Chat context (token budget)
+`src/worker/ai/context.ts` + `prompt.ts` + `run.ts` build each request in layers:
+1. **Stable system prefix**: renderer contract, layout catalog, compact asset index (names only), patch schema.
+   Deterministic, so providers can prompt-cache it (the mock logs "same prefix -> cache hit").
+2. **Token snapshot** as compact JSON (not CSS).
+3. **Deck outline**: `n, id, layout, one-line summary` for every slide.
+4. **Full JSON only for focus slides**: the slide being viewed, slides mentioned by number/id, or all slides when
+   asked and small.
+5. **Recent turns verbatim** (last 6); older turns folded into a stored running summary after the response.
+6. **Files**: uploaded once to R2, text extracted once; requests list files only. The model calls `read_file`
+   (paged), `get_slides`, `search_icons` tools when it needs more.
+7. **Images**: a screenshot/reference image can be attached to one message as image input. HTML is never sent.
+The request is trimmed to stay under `softInputLimit` (default 200K tokens, below gpt-6-luna's 272K 2x-billing line).
+
+### AI adapter (`src/worker/ai/adapter.ts`)
+Settings hold only model, base URL and token; behavior lives in `capabilities` and `api_mode`:
+- `chat_completions` (default, portable): `response_format: json_schema` (or `json_object`), function tools.
+  For gpt-6-luna, set reasoning effort to `none` when using tools on Chat Completions.
+- `responses`: `/v1/responses` for tools with reasoning.
+Nothing in the code assumes a particular model.
+
+### No indexing
+`X-Robots-Tag: noindex, nofollow, noarchive, nosnippet` on every response (the Worker runs first even for static
+files), `robots.txt` disallows everything, no sitemap, `<meta name="robots">` in published HTML. "Public" means
+unlisted link. `BLOCK_KNOWN_CRAWLERS` is the extension point for hard-blocking crawler user agents.
+
+### Publishing
+Publish renders the deck and writes a static snapshot to R2 (`public/<slug>.html`, plus an archive copy per
+revision). `/p/<slug>` serves it straight from R2 with a strict CSP; visitors never hit Postgres or the AI provider.
+Unpublish removes the public object, so drafts are never reachable. Draft preview requires a session.
+
+---
+
+## Stubbed vs real
+
+| Area | Status |
+|---|---|
+| Email/password auth, DB sessions, first-user admin, closed registration | Real |
+| Google OAuth | Schema ready (`oauth_accounts`), `/api/auth/google/start` returns 501, button disabled |
+| Design system CRUD, logo upload to R2, live preview | Real |
+| Presentation snapshot, JSON document, patches, revisions, undo/redo, save | Real |
+| OpenAI-compatible client (Chat Completions + Responses), settings test, encrypted token | Real; verified against the bundled mock, not yet against a live provider key |
+| Context layering, running summary, file tools, image input | Real |
+| File attachments | Text formats only (.txt/.md/.csv/.json/.yaml). PDF/DOCX extraction is a TODO |
+| Asset packs: Phosphor, Lucide, useAnimations, Chart.js, fonts | Vendored + installed into the registry |
+| LottieFiles generative-icons, Apache ECharts | Not included yet; install as new packs (see below) |
+| Sound | Valid asset kind; no UI or renderer support yet |
+| Admin UI, multi-user management | Not built (role + `requireAdmin` middleware exist) |
+
+### Adding an asset pack
+Write a manifest `{ id, name, version, license, homepage, kinds, assets: [{ name, kind, tags, payload }] }` and run
+`npm run packs:install -- path/to/manifest.json`. Icons are referenced as `<pack>:<name>` (or bare names resolved
+against the deck's icon pack). See `scripts/build-packs.mjs` for how the bundled packs are produced.
+
+---
+
+## Wiring production later
+
+**Neon.** Create a database, then `DATABASE_URL=<pooled connection string>?sslmode=require npm run db:setup`
+and `wrangler secret put DATABASE_URL`. Optionally put Hyperdrive in front (uncomment the binding in
+`wrangler.jsonc`); the client prefers it automatically.
+
+**R2.** `wrangler r2 bucket create vellum-media` (name matches `wrangler.jsonc`). No code change.
+
+**Secrets.** `wrangler secret put APP_ENCRYPTION_KEY` (use the same key as wherever tokens were encrypted).
+
+**Deploy.** `npm run deploy` (`vite build && wrangler deploy`) to `vellum.<account>.workers.dev`. A custom
+domain can be added later in `wrangler.jsonc` routes.
+
+**Google sign-in.** Create an OAuth client, store `GOOGLE_CLIENT_ID/SECRET` as secrets, implement
+`/api/auth/google/start` + `/callback` in `src/worker/routes/auth.ts` (upsert `oauth_accounts`, link by verified
+email, `createSession`), and enable the button in `src/client/pages/Auth.tsx`.
+
+**Git remote.** This repo has no remote yet. Add one with `git remote add origin <url>` when ready.

@@ -108,7 +108,12 @@ check("no sitemap", (await fetch(`${BASE}/sitemap.xml`)).status === 404);
 // Unpublish -> draft not public again
 const un = await call(`/api/presentations/${pid}/unpublish`, { method: "POST" });
 check("unpublish", un.status === 200 && (await fetch(`${BASE}/p/${slug}`)).status === 404);
-await call(`/api/presentations/${pid}/publish`, { method: "POST" }); // leave it published for screenshots
+if (process.env.E2E_CLEANUP) {
+  await call(`/api/presentations/${pid}`, { method: "DELETE" });
+  await call(`/api/design-systems/${dsId}`, { method: "DELETE" });
+} else {
+  await call(`/api/presentations/${pid}/publish`, { method: "POST" }); // leave it published for screenshots
+}
 
 console.log(`\n${results.filter((r) => r[0] === "PASS").length}/${results.length} checks passed`);
 console.log(JSON.stringify({ presentationId: pid, slug, designSystemId: dsId }));

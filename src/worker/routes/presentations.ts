@@ -10,6 +10,7 @@ import { renderPresentation } from "../services/render";
 import { commitRevision, getOwned, moveToRevision, revisionBounds, slugify } from "../services/presentations";
 import { AiNotConfigured, maybeSummarize, runChat } from "../ai/run";
 import { AiError } from "../ai/adapter";
+import { createDb } from "../db";
 
 export const presentations = new Hono<AppEnv>();
 const publicKey = (slug: string) => `public/${slug}.html`;
@@ -104,7 +105,15 @@ presentations.post("/:id/chat", async (c) => {
   const images = (body.data.images ?? []).filter((u) => /^data:image\/(png|jpeg|webp);base64,/.test(u));
   try {
     const r = await runChat(db, c.env, user, p, { text: body.data.text, activeSlideIds: body.data.activeSlideIds, imageDataUrls: images });
-    c.executionCtx.waitUntil(maybeSummarize(db, c.env, user.id, p.id).catch((e) => console.error("summarize failed", (e as Error).message)));
+    // Background: fold older turns into the running summary. Uses its own connection because the
+    // request's connection is closed as soon as the response is sent.
+    const env = c.env;
+    c.executionCtx.waitUntil((async () => {
+      const bg = createDb(env);
+      try { await maybeSummarize(bg.db, env, user.id, p.id); }
+      catch (e) { console.error("summarize failed", (e as Error).message); }
+      finally { await bg.client.end({ timeout: 5 }).catch(() => {}); }
+    })());
     return c.json({ reply: r.reply, changed: r.changed, revision: r.revision, opCount: r.ops.length, usage: r.usage, focusIds: r.focusIds, estimatedTokens: r.estimatedTokens, ...(await full(c, p.id)) });
   } catch (e) {
     if (e instanceof AiNotConfigured) return c.json({ error: e.message, code: "ai_not_configured" }, 400);
