@@ -1,0 +1,14 @@
+# Alternative to `npm run db:local` if you prefer Docker.
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: vellum
+      POSTGRES_PASSWORD: vellum
+      POSTGRES_DB: vellum
+    ports:
+      - "54329:5432"
+    volumes:
+      - vellum-pg:/var/lib/postgresql/data
+volumes:
+  vellum-pg:

@@ -1,0 +1,204 @@
+{
+ "id": "font",
+ "name": "Self-hosted fonts (Fontsource)",
+ "version": "5",
+ "license": "OFL-1.1",
+ "homepage": "https://fontsource.org",
+ "kinds": [
+  "font"
+ ],
+ "assets": [
+  {
+   "name": "inter",
+   "kind": "font",
+   "tags": [
+    "sans"
+   ],
+   "payload": {
+    "family": "Inter",
+    "category": "sans",
+    "files": {
+     "400": "/fonts/inter-400-normal.woff2",
+     "500": "/fonts/inter-500-normal.woff2",
+     "600": "/fonts/inter-600-normal.woff2",
+     "700": "/fonts/inter-700-normal.woff2",
+     "800": "/fonts/inter-800-normal.woff2",
+     "400i": "/fonts/inter-400-italic.woff2",
+     "500i": "/fonts/inter-500-italic.woff2",
+     "600i": "/fonts/inter-600-italic.woff2",
+     "700i": "/fonts/inter-700-italic.woff2",
+     "800i": "/fonts/inter-800-italic.woff2"
+    }
+   }
+  },
+  {
+   "name": "manrope",
+   "kind": "font",
+   "tags": [
+    "sans"
+   ],
+   "payload": {
+    "family": "Manrope",
+    "category": "sans",
+    "files": {
+     "400": "/fonts/manrope-400-normal.woff2",
+     "500": "/fonts/manrope-500-normal.woff2",
+     "600": "/fonts/manrope-600-normal.woff2",
+     "700": "/fonts/manrope-700-normal.woff2",
+     "800": "/fonts/manrope-800-normal.woff2"
+    }
+   }
+  },
+  {
+   "name": "space-grotesk",
+   "kind": "font",
+   "tags": [
+    "sans"
+   ],
+   "payload": {
+    "family": "Space Grotesk",
+    "category": "sans",
+    "files": {
+     "400": "/fonts/space-grotesk-400-normal.woff2",
+     "500": "/fonts/space-grotesk-500-normal.woff2",
+     "600": "/fonts/space-grotesk-600-normal.woff2",
+     "700": "/fonts/space-grotesk-700-normal.woff2"
+    }
+   }
+  },
+  {
+   "name": "sora",
+   "kind": "font",
+   "tags": [
+    "sans"
+   ],
+   "payload": {
+    "family": "Sora",
+    "category": "sans",
+    "files": {
+     "400": "/fonts/sora-400-normal.woff2",
+     "500": "/fonts/sora-500-normal.woff2",
+     "600": "/fonts/sora-600-normal.woff2",
+     "700": "/fonts/sora-700-normal.woff2",
+     "800": "/fonts/sora-800-normal.woff2"
+    }
+   }
+  },
+  {
+   "name": "ibm-plex-sans",
+   "kind": "font",
+   "tags": [
+    "sans"
+   ],
+   "payload": {
+    "family": "IBM Plex Sans",
+    "category": "sans",
+    "files": {
+     "400": "/fonts/ibm-plex-sans-400-normal.woff2",
+     "500": "/fonts/ibm-plex-sans-500-normal.woff2",
+     "600": "/fonts/ibm-plex-sans-600-normal.woff2",
+     "700": "/fonts/ibm-plex-sans-700-normal.woff2",
+     "400i": "/fonts/ibm-plex-sans-400-italic.woff2",
+     "500i": "/fonts/ibm-plex-sans-500-italic.woff2",
+     "600i": "/fonts/ibm-plex-sans-600-italic.woff2",
+     "700i": "/fonts/ibm-plex-sans-700-italic.woff2"
+    }
+   }
+  },
+  {
+   "name": "fraunces",
+   "kind": "font",
+   "tags": [
+    "serif"
+   ],
+   "payload": {
+    "family": "Fraunces",
+    "category": "serif",
+    "files": {
+     "400": "/fonts/fraunces-400-normal.woff2",
+     "500": "/fonts/fraunces-500-normal.woff2",
+     "600": "/fonts/fraunces-600-normal.woff2",
+     "700": "/fonts/fraunces-700-normal.woff2",
+     "800": "/fonts/fraunces-800-normal.woff2",
+     "400i": "/fonts/fraunces-400-italic.woff2",
+     "500i": "/fonts/fraunces-500-italic.woff2",
+     "600i": "/fonts/fraunces-600-italic.woff2",
+     "700i": "/fonts/fraunces-700-italic.woff2",
+     "800i": "/fonts/fraunces-800-italic.woff2"
+    }
+   }
+  },
+  {
+   "name": "playfair-display",
+   "kind": "font",
+   "tags": [
+    "serif"
+   ],
+   "payload": {
+    "family": "Playfair Display",
+    "category": "serif",
+    "files": {
+     "400": "/fonts/playfair-display-400-normal.woff2",
+     "500": "/fonts/playfair-display-500-normal.woff2",
+     "600": "/fonts/playfair-display-600-normal.woff2",
+     "700": "/fonts/playfair-display-700-normal.woff2",
+     "800": "/fonts/playfair-display-800-normal.woff2",
+     "400i": "/fonts/playfair-display-400-italic.woff2",
+     "500i": "/fonts/playfair-display-500-italic.woff2",
+     "600i": "/fonts/playfair-display-600-italic.woff2",
+     "700i": "/fonts/playfair-display-700-italic.woff2",
+     "800i": "/fonts/playfair-display-800-italic.woff2"
+    }
+   }
+  },
+  {
+   "name": "dm-serif-display",
+   "kind": "font",
+   "tags": [
+    "serif"
+   ],
+   "payload": {
+    "family": "DM Serif Display",
+    "category": "serif",
+    "files": {
+     "400": "/fonts/dm-serif-display-400-normal.woff2",
+     "400i": "/fonts/dm-serif-display-400-italic.woff2"
+    }
+   }
+  },
+  {
+   "name": "instrument-serif",
+   "kind": "font",
+   "tags": [
+    "serif"
+   ],
+   "payload": {
+    "family": "Instrument Serif",
+    "category": "serif",
+    "files": {
+     "400": "/fonts/instrument-serif-400-normal.woff2",
+     "400i": "/fonts/instrument-serif-400-italic.woff2"
+    }
+   }
+  },
+  {
+   "name": "jetbrains-mono",
+   "kind": "font",
+   "tags": [
+    "mono"
+   ],
+   "payload": {
+    "family": "JetBrains Mono",
+    "category": "mono",
+    "files": {
+     "400": "/fonts/jetbrains-mono-400-normal.woff2",
+     "500": "/fonts/jetbrains-mono-500-normal.woff2",
+     "700": "/fonts/jetbrains-mono-700-normal.woff2",
+     "400i": "/fonts/jetbrains-mono-400-italic.woff2",
+     "500i": "/fonts/jetbrains-mono-500-italic.woff2",
+     "700i": "/fonts/jetbrains-mono-700-italic.woff2"
+    }
+   }
+  }
+ ]
+}

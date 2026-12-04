@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "vellum",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-11-20",
+  "compatibility_flags": ["nodejs_compat"],
+  // The React studio is built by Vite into static assets. The Worker runs first for every
+  // request so every response (including static files) gets X-Robots-Tag: noindex.
+  "assets": {
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true
+  },
+  // Locally this bucket is simulated by Miniflare under .wrangler/state (no Cloudflare account needed).
+  // In production create the bucket: `wrangler r2 bucket create vellum-media`.
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "vellum-media" }],
+  // Optional for production with Neon: put a Hyperdrive config in front of Neon and uncomment.
+  // The DB client prefers HYPERDRIVE.connectionString when present, else DATABASE_URL.
+  // "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<hyperdrive-config-id>" }],
+  "vars": {
+    "APP_NAME": "Vellum",
+    // "true" re-opens self-service registration after the first (admin) user exists.
+    "REGISTRATION_OPEN": "false",
+    // "true" turns on the known-crawler user-agent block list (src/worker/middleware/crawlers.ts).
+    "BLOCK_KNOWN_CRAWLERS": "false"
+  }
+  // Secrets (never commit): DATABASE_URL, APP_ENCRYPTION_KEY
+  //   local:      .dev.vars (see .dev.vars.example)
+  //   production: wrangler secret put DATABASE_URL / wrangler secret put APP_ENCRYPTION_KEY
+}

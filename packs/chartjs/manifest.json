@@ -1,0 +1,1 @@
+{"id":"chartjs","name":"Chart.js engine","version":"4.6.2","license":"MIT","homepage":"https://www.chartjs.org","kinds":["chart"],"assets":[{"name":"engine","kind":"chart","tags":["bar","line","area","donut","hbar"],"payload":{"script":"/vendor/chart.umd.min.js","types":["bar","hbar","line","area","donut"]}}]}
