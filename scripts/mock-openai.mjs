@@ -1,0 +1,94 @@
+// A tiny OpenAI-compatible mock for local development and end-to-end tests without a real key.
+// Supports POST /v1/chat/completions and /v1/responses, function calling (read_file) and JSON patches.
+// Run: npm run mock:openai   then in Settings use base URL http://127.0.0.1:8788/v1, model "mock-luna", token "sk-test-local".
+// It logs per-request sizes and whether the system prefix was byte-identical to the previous call (cacheable).
+import http from "node:http";
+import crypto from "node:crypto";
+
+const PORT = Number(process.env.MOCK_PORT ?? 8788);
+const TOKEN = process.env.MOCK_TOKEN ?? "sk-test-local";
+let lastPrefixHash = "";
+
+function deck(topic) {
+  return [
+    { op: "set_title", title: topic },
+    { op: "add_slide", after: null, slide: { id: "s-title", layout: "title", eyebrow: "Seed round · 2026", title: "Single-origin coffee, *delivered fresh* from Bali", subtitle: "Kopi Kintamani roasts to order and ships within 48 hours to subscribers across Indonesia.", body: "Founders' pitch · Ubud", media: { icon: "coffee" } } },
+    { op: "add_slide", after: "s-title", slide: { id: "s-problem", layout: "content", eyebrow: "The problem", title: "Great beans lose their best weeks on a shelf", body: "Most specialty coffee sold in Indonesia is roasted months before it is brewed.", bullets: [
+      { text: "Supermarket coffee is 3-9 months past roast", detail: "Flavor peaks 7-21 days after roasting.", icon: "hourglass" },
+      { text: "Farmers capture under 10% of the retail price", detail: "Middlemen take the margin and the story.", icon: "plant" },
+      { text: "Subscribers want traceability, not just caffeine", detail: "68% say origin drives their choice.", icon: "map-pin" } ] } },
+    { op: "add_slide", after: "s-problem", slide: { id: "s-traction", layout: "stat", eyebrow: "Traction", title: "Early demand is compounding", stats: [
+      { value: "1,200", label: "Active subscribers", detail: "Up from 150 in January", icon: "users-three", trend: "up" },
+      { value: "38%", label: "Monthly growth", detail: "Six-month average", icon: "trend-up", trend: "up" },
+      { value: "4.8", label: "Average rating", detail: "From 900+ reviews", icon: "star" } ] } },
+    { op: "add_slide", after: "s-traction", slide: { id: "s-revenue", layout: "chart", eyebrow: "Revenue", title: "Subscription revenue *doubled* since spring", body: "Recurring revenue now covers roasting and fulfilment costs.", bullets: [{ text: "Churn held under 4% per month" }, { text: "Gift subscriptions spike in Q4" }],
+      chart: { type: "bar", labels: ["Jan", "Feb", "Mar", "Apr", "May", "Jun"], series: [{ name: "MRR", values: [9, 12, 15, 19, 24, 31] }], unit: "K", caption: "Monthly recurring revenue, USD", highlight: 5 } } },
+    { op: "add_slide", after: "s-revenue", slide: { id: "s-model", layout: "two_column", eyebrow: "How it works", title: "From farm to cup in three steps", columns: [
+      { title: "Direct trade", body: "We buy cherries from 14 Kintamani farms at 2x the market rate.", icon: "handshake" },
+      { title: "Roast to order", body: "Small-batch roasting the day an order ships, never before.", icon: "fire" },
+      { title: "48h delivery", body: "Courier partners reach 92% of subscribers within two days.", icon: "truck" } ] } },
+    { op: "add_slide", after: "s-model", slide: { id: "s-funds", layout: "chart", eyebrow: "Use of funds", title: "Raising *$500K* to scale roasting", chart: { type: "donut", labels: ["Roastery equipment", "Marketing", "Team", "Working capital"], series: [{ name: "Allocation", values: [40, 25, 20, 15] }] }, bullets: [{ text: "18 months of runway" }, { text: "Target: 5,000 subscribers by end of 2027" }] } },
+    { op: "add_slide", after: "s-funds", slide: { id: "s-roadmap", layout: "timeline", eyebrow: "Roadmap", title: "What the round unlocks", bullets: [
+      { label: "Q1", text: "New roastery", detail: "3x capacity in Gianyar", icon: "factory" },
+      { label: "Q2", text: "Jakarta hub", detail: "Same-day delivery", icon: "buildings" },
+      { label: "Q3", text: "Café wholesale", detail: "40 partner cafés", icon: "storefront" },
+      { label: "Q4", text: "Export pilot", detail: "Singapore & Australia", icon: "airplane" } ] } },
+    { op: "add_slide", after: "s-roadmap", slide: { id: "s-close", layout: "closing", eyebrow: "Join us", title: "Let's put *fresher coffee* in every cup", subtitle: "Raising $500K seed · 18-month runway · 5,000 subscribers target", cta: { text: "hello@kopikintamani.id" } } },
+  ];
+}
+
+function plan(body) {
+  const msgs = body.messages ?? body.input ?? [];
+  const textOf = (m) => typeof m.content === "string" ? m.content : (m.content ?? []).map((p) => p.text ?? "").join("");
+  const sys = msgs.find((m) => m.role === "system" || m.role === "developer");
+  const all = msgs.map(textOf).join("\n");
+  if (/single word OK/.test(all)) return { text: "OK" };
+  if (sys && /^Summarize this presentation-editing/.test(textOf(sys))) return { text: "User is building a seed pitch deck for a Bali coffee roastery (Kopi Kintamani) raising $500K; asked for a line chart and a blue accent." };
+  const last = [...msgs].reverse().find((m) => m.role === "user");
+  const userText = textOf(last ?? {});
+  const request = (userText.match(/<request>([\s\S]*?)<\/request>/) ?? [])[1] ?? userText;
+  const empty = /\(empty deck\)/.test(userText);
+  const hadTool = msgs.some((m) => m.role === "tool" || m.type === "function_call_output");
+  const files = (userText.match(/<attached_files>(.*?)<\/attached_files>/) ?? [])[1];
+  if (empty && files && !hadTool) {
+    const f = JSON.parse(files)[0];
+    return { tool: { name: "read_file", arguments: JSON.stringify({ file_id: f.id, offset: 0, length: 4000 }) } };
+  }
+  if (empty) return { json: { reply: "I drafted an 8-slide seed pitch: problem, traction stats, revenue chart, model, use of funds, roadmap and a closing ask. Figures come from your brief.", ops: deck("Kopi Kintamani: Seed Pitch") } };
+  const focus = JSON.parse((userText.match(/<focus_slides>(.*?)<\/focus_slides>/) ?? [, "[]"])[1]);
+  const ops = [];
+  const hex = request.match(/#[0-9a-fA-F]{6}/)?.[0];
+  if (/accent/i.test(request) && hex) ops.push({ op: "set_tokens", set: { "colors.accent": hex, "colors.chart": [hex, "#f2c14e", "#7fb7a4", "#9d8fd6", "#e8794a"] } });
+  const chartSlide = focus.find((s) => s.chart) ?? null;
+  if (/line chart/i.test(request) && chartSlide) ops.push({ op: "update_slide", id: chartSlide.id, set: { chart: { ...chartSlide.chart, type: "area" }, title: "MRR more than *tripled* in six months" } });
+  if (!ops.length && focus[0]) ops.push({ op: "update_slide", id: focus[0].id, set: { eyebrow: "Updated" } });
+  return { json: { reply: ops.length ? `Done: ${ops.map((o) => o.op).join(", ")}.` : "Nothing to change.", ops } };
+}
+
+const server = http.createServer(async (req, res) => {
+  let raw = "";
+  for await (const chunk of req) raw += chunk;
+  const send = (status, obj) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
+  if ((req.headers.authorization ?? "") !== `Bearer ${TOKEN}`) return send(401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error" } });
+  const body = JSON.parse(raw || "{}");
+  if (body.model === "does-not-exist") return send(404, { error: { message: `The model ${body.model} does not exist` } });
+  const msgs = body.messages ?? body.input ?? [];
+  const sys = msgs.find((m) => m.role === "system" || m.role === "developer");
+  const sysText = sys ? (typeof sys.content === "string" ? sys.content : JSON.stringify(sys.content)) : "";
+  const hash = crypto.createHash("sha256").update(sysText).digest("hex").slice(0, 12);
+  const cached = hash === lastPrefixHash ? Math.floor(sysText.length / 4) : 0;
+  lastPrefixHash = hash;
+  const inTok = Math.ceil(raw.length / 4);
+  const p = plan(body);
+  const containsHtml = /<!doctype html|<section class="slide/i.test(raw);
+  console.log(`[mock] ${req.url} model=${body.model} bytes=${raw.length} ~${inTok} tok prefix=${hash}${cached ? " (same prefix -> cache hit)" : ""} tools=${(body.tools ?? []).map((t) => t.function?.name ?? t.name).join(",") || "-"} format=${body.response_format?.type ?? body.text?.format?.type ?? "-"} html_in_request=${containsHtml} -> ${p.tool ? "tool:" + p.tool.name : p.json ? `${p.json.ops.length} ops` : "text"}`);
+  const content = p.json ? JSON.stringify(p.json) : p.text ?? "";
+  const outTok = Math.ceil(content.length / 4);
+  if (req.url.endsWith("/responses")) {
+    const output = p.tool ? [{ type: "function_call", call_id: "call_" + Date.now(), name: p.tool.name, arguments: p.tool.arguments }] : [{ type: "message", role: "assistant", content: [{ type: "output_text", text: content }] }];
+    return send(200, { id: "resp_mock", output, output_text: p.tool ? "" : content, usage: { input_tokens: inTok, input_tokens_details: { cached_tokens: cached }, output_tokens: outTok } });
+  }
+  const message = p.tool ? { role: "assistant", content: null, tool_calls: [{ id: "call_" + Date.now(), type: "function", function: p.tool }] } : { role: "assistant", content };
+  send(200, { id: "chatcmpl_mock", object: "chat.completion", model: body.model, choices: [{ index: 0, message, finish_reason: p.tool ? "tool_calls" : "stop" }], usage: { prompt_tokens: inTok, prompt_tokens_details: { cached_tokens: cached }, completion_tokens: outTok } });
+});
+server.listen(PORT, "127.0.0.1", () => console.log(`mock OpenAI-compatible API on http://127.0.0.1:${PORT}/v1 (token ${TOKEN})`));

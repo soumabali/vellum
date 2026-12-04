@@ -92,7 +92,7 @@ function hbar(c: Chart, t: DesignTokens, w: number, h: number) {
 
 function line(c: Chart, t: DesignTokens, w: number, h: number, area: boolean) {
   const padL = t.charts.gridlines ? 90 : 30, padB = 64, padT = 50;
-  const x0 = padL, x1 = w - 30, y0 = padT, y1 = h - padB;
+  const x0 = padL + 40, x1 = w - 40, y0 = padT, y1 = h - padB;
   const max = niceMax(Math.max(...c.series.flatMap((s) => s.values), 0));
   const n = c.labels.length;
   const X = (i: number) => (n === 1 ? (x0 + x1) / 2 : x0 + ((x1 - x0) * i) / (n - 1));
@@ -113,7 +113,7 @@ function line(c: Chart, t: DesignTokens, w: number, h: number, area: boolean) {
     });
   });
   const labels = c.labels.map((l, i) => `<text class="lab" x="${X(i).toFixed(1)}" y="${y1 + 42}" text-anchor="middle">${esc(l)}</text>`).join("");
-  return `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img"><defs>${defs}</defs>${grid(t, x0, x1, y0, y1, max, c)}${paths}${dots}${labels}</svg>${legend(c)}`;
+  return `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img"><defs>${defs}</defs>${grid(t, padL, x1, y0, y1, max, c)}${paths}${dots}${labels}</svg>${legend(c)}`;
 }
 
 function donut(c: Chart, _t: DesignTokens, w: number, h: number) {

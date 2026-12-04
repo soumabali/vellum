@@ -50,8 +50,8 @@ export function deckCss(t: DesignTokens, assetBase = ""): string {
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;background:${dark ? "#050505" : "#d9d6d0"};overflow:hidden}
 body{font-family:var(--font-b);color:var(--text);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
-.viewport{position:fixed;inset:0;display:grid;place-items:center}
-.stage{position:relative;width:1920px;height:1080px;flex:none;transform-origin:center center;overflow:hidden;background:var(--bg);box-shadow:0 30px 120px rgba(0,0,0,.35)}
+.viewport{position:fixed;inset:0;overflow:hidden}
+.stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform-origin:center center;transform:translate(-50%,-50%) scale(.5);overflow:hidden;background:var(--bg);box-shadow:0 30px 120px rgba(0,0,0,.35)}
 .slide{position:absolute;inset:0;background:var(--bg);color:var(--text);visibility:hidden;overflow:hidden;font-size:var(--fs-b);font-weight:var(--wb);line-height:1.45;--tex:${texture}}
 .slide::before{content:"";position:absolute;inset:0;background:var(--tex);pointer-events:none;${t.background.texture === "grid" ? "mask-image:radial-gradient(ellipse at 70% 30%,#000 10%,transparent 75%);" : ""}}
 .slide.is-active,.slide.is-leaving{visibility:visible}
@@ -115,7 +115,7 @@ strong{font-weight:700}
 .donut-legend li{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line);padding-bottom:16px}
 .donut-legend span{flex:1}.donut-legend b{font-variant-numeric:tabular-nums}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none !important;transition:none !important}}
-@media print{html,body{overflow:visible;height:auto;background:#fff}.viewport{position:static;display:block}.stage{transform:none !important;box-shadow:none;width:1920px;height:auto;overflow:visible;background:none}
+@media print{html,body{overflow:visible;height:auto;background:#fff}.viewport{position:static;display:block}.stage{position:static;transform:none !important;box-shadow:none;width:1920px;height:auto;overflow:visible;background:none}
 .slide{position:relative;visibility:visible;width:1920px;height:1080px;break-after:page}.slide .a{animation:none}.progress{display:none}@page{size:1920px 1080px;margin:0}}
 ${layoutCss(accentDark)}`;
 }
@@ -233,7 +233,7 @@ function layoutCss(_accentDark: boolean) {
 .verdict .ic{color:var(--accent);font-size:40px}
 /* timeline */
 .l-timeline h2{font-size:var(--fs-h1);max-width:18ch}
-.tl{position:relative;display:grid;gap:var(--gap);margin-top:auto;padding-top:80px}
+.tl{position:relative;display:grid;gap:var(--gap);margin:auto 0;padding-top:80px}
 .tl::before{content:"";position:absolute;left:0;right:0;top:28px;height:3px;background:linear-gradient(90deg,var(--accent),var(--c2));transform-origin:0 50%}
 .is-active .tl::before{animation:growx 1.4s var(--ease) both;animation-delay:.3s}
 .tl .step{position:relative}

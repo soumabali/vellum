@@ -10,7 +10,7 @@ const stage=document.querySelector('.stage');const slides=[...document.querySele
 const bar=document.querySelector('.progress');const pn=document.querySelector('.pn b');
 const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
 let cur=-1,busy=null;
-function fit(){const s=Math.min(innerWidth/1920,innerHeight/1080);stage.style.transform='scale('+s+')';}
+function fit(){const s=Math.min(innerWidth/1920,innerHeight/1080);stage.style.transform='translate(-50%,-50%) scale('+s+')';}
 addEventListener('resize',fit);fit();
 function countUp(sl){sl.querySelectorAll('[data-count]').forEach(el=>{const to=+el.dataset.count,dec=+el.dataset.dec,pre=el.dataset.pre||'',suf=el.dataset.suf||'',sep=el.dataset.sep==='1';
  const fmt=v=>{let s=v.toFixed(dec);if(sep)s=Number(s).toLocaleString('en-US',{minimumFractionDigits:dec,maximumFractionDigits:dec});return pre+s+suf};
