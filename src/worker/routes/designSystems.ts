@@ -1,0 +1,94 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import { and, desc, eq } from "drizzle-orm";
+import type { AppEnv } from "../env";
+import { schema } from "../db";
+import { DESIGN_PRESETS, DesignTokensSchema, normalizeTokens } from "../../shared/tokens";
+import { demoDocument } from "../../shared/demo";
+import { renderPresentation } from "../services/render";
+
+export const designSystems = new Hono<AppEnv>();
+
+const own = (userId: string, id: string) => and(eq(schema.designSystems.id, id), eq(schema.designSystems.userId, userId));
+const isUuid = (s: string) => /^[0-9a-f-]{36}$/i.test(s);
+
+designSystems.get("/", async (c) => {
+  const rows = await c.var.db.select().from(schema.designSystems).where(eq(schema.designSystems.userId, c.var.user.id)).orderBy(desc(schema.designSystems.updatedAt));
+  return c.json({ designSystems: rows });
+});
+
+designSystems.get("/presets", (c) => c.json({ presets: DESIGN_PRESETS.map((p, i) => ({ index: i, ...p })) }));
+
+const Create = z.object({ name: z.string().trim().min(1).max(80), description: z.string().max(300).optional(), presetIndex: z.number().int().min(0).optional(), tokens: z.unknown().optional() });
+designSystems.post("/", async (c) => {
+  const body = Create.safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: body.error.issues[0].message }, 400);
+  const preset = DESIGN_PRESETS[body.data.presetIndex ?? 0] ?? DESIGN_PRESETS[0];
+  const tokens = body.data.tokens ? DesignTokensSchema.safeParse(body.data.tokens) : { success: true as const, data: preset.tokens };
+  if (!tokens.success) return c.json({ error: "Invalid tokens" }, 400);
+  const [row] = await c.var.db.insert(schema.designSystems).values({ userId: c.var.user.id, name: body.data.name, description: body.data.description ?? preset.description, tokens: tokens.data }).returning();
+  return c.json({ designSystem: row });
+});
+
+designSystems.get("/:id", async (c) => {
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "Not found" }, 404);
+  const [row] = await c.var.db.select().from(schema.designSystems).where(own(c.var.user.id, id)).limit(1);
+  if (!row) return c.json({ error: "Not found" }, 404);
+  const assets = await c.var.db.select().from(schema.designSystemAssets).where(and(eq(schema.designSystemAssets.designSystemId, id), eq(schema.designSystemAssets.userId, c.var.user.id)));
+  return c.json({ designSystem: { ...row, tokens: normalizeTokens(row.tokens) }, assets });
+});
+
+const Update = z.object({ name: z.string().trim().min(1).max(80).optional(), description: z.string().max(300).optional(), tokens: z.unknown().optional() });
+designSystems.put("/:id", async (c) => {
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "Not found" }, 404);
+  const body = Update.safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: body.error.issues[0].message }, 400);
+  const patch: Partial<typeof schema.designSystems.$inferInsert> = { updatedAt: new Date() };
+  if (body.data.name) patch.name = body.data.name;
+  if (body.data.description !== undefined) patch.description = body.data.description;
+  if (body.data.tokens !== undefined) {
+    const t = DesignTokensSchema.safeParse(body.data.tokens);
+    if (!t.success) return c.json({ error: t.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") }, 400);
+    patch.tokens = t.data;
+  }
+  const [row] = await c.var.db.update(schema.designSystems).set(patch).where(own(c.var.user.id, id)).returning();
+  if (!row) return c.json({ error: "Not found" }, 404);
+  return c.json({ designSystem: row });
+});
+
+designSystems.delete("/:id", async (c) => {
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "Not found" }, 404);
+  // Presentations keep their own snapshot, so deleting a system never changes existing decks.
+  await c.var.db.delete(schema.designSystems).where(own(c.var.user.id, id));
+  return c.json({ ok: true });
+});
+
+/** Live preview of tokens on the sample deck (the editor posts unsaved tokens here). */
+designSystems.post("/preview", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { tokens?: unknown; start?: number };
+  const html = await renderPresentation(c.var.db, demoDocument("Sample"), body.tokens ?? DESIGN_PRESETS[0].tokens, "preview", body.start ?? 0);
+  return c.html(html);
+});
+
+/** Logo / texture upload into R2 (served publicly from /media/<key> with an unguessable key). */
+designSystems.post("/:id/assets", async (c) => {
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "Not found" }, 404);
+  const [ds] = await c.var.db.select({ id: schema.designSystems.id }).from(schema.designSystems).where(own(c.var.user.id, id)).limit(1);
+  if (!ds) return c.json({ error: "Not found" }, 404);
+  const form = await c.req.formData();
+  const file = form.get("file");
+  const kind = String(form.get("kind") ?? "logo_light");
+  if (!(file instanceof File)) return c.json({ error: "No file" }, 400);
+  if (!["logo_light", "logo_dark", "texture", "image"].includes(kind)) return c.json({ error: "Unknown asset kind" }, 400);
+  if (!/^image\/(png|jpeg|webp|svg\+xml|gif)$/.test(file.type)) return c.json({ error: "Use PNG, JPG, WebP, GIF or SVG." }, 400);
+  if (file.size > 2_000_000) return c.json({ error: "Max 2 MB." }, 400);
+  const ext = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/svg+xml": "svg", "image/gif": "gif" }[file.type]!;
+  const key = `media/${c.var.user.id}/${crypto.randomUUID()}.${ext}`;
+  await c.env.BUCKET.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+  const [row] = await c.var.db.insert(schema.designSystemAssets).values({ userId: c.var.user.id, designSystemId: id, kind, r2Key: key, mime: file.type, size: file.size, name: file.name.slice(0, 200) }).returning();
+  return c.json({ asset: row, url: `/${key}` });
+});
