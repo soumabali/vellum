@@ -149,16 +149,26 @@ function funnel(b: AnyBlock, d: Dims, t: DesignTokens): string {
 function pyramid(b: AnyBlock, d: Dims, t: DesignTokens, ctx: SlideCtx): string {
   const items = (b.items ?? []).slice();
   const n = items.length; // item 0 = top
-  const lh = (d.h - (n - 1) * 6) / n;
+  // Layers and label rows share one grid: n equal bands of d.h, so every label sits level with its layer.
+  const band = d.h / n;
   const pw = Math.min(d.w * 0.46, d.h * 1.1);
-  const px = fitPx("x".repeat(Math.round(longest(items))), d.w - pw - 40, lh * 0.9, fsPx(t, "l"), 14);
+  const px = fitPx("x".repeat(Math.round(longest(items))), d.w - pw - 40, band * 0.8, fsPx(t, "l"), 14);
+  const gap = Math.min(1.6, 600 / d.h); // % of height between layers
   const poly = items.map((_, i) => {
-    const y0 = i / n, y1 = (i + 1) / n;
-    return `<polygon points="${n1(50 - y0 * 50)},${n1(y0 * 100)} ${n1(50 + y0 * 50)},${n1(y0 * 100)} ${n1(50 + y1 * 50 - 0.8)},${n1(y1 * 100 - 1.2)} ${n1(50 - y1 * 50 + 0.8)},${n1(y1 * 100 - 1.2)}" fill="${mixAcc(100 - (i * 60) / Math.max(1, n - 1))}"/>`;
+    const y0 = (i / n) * 100, y1 = ((i + 1) / n) * 100 - (i < n - 1 ? gap : 0);
+    const half = (y: number) => (y / 100) * 50;
+    return `<polygon points="${n1(50 - half(y0))},${n1(y0)} ${n1(50 + half(y0))},${n1(y0)} ${n1(50 + half(y1))},${n1(y1)} ${n1(50 - half(y1))},${n1(y1)}" fill="${mixAcc(100 - (i * 60) / Math.max(1, n - 1))}"/>`;
   }).join("");
-  const nums = items.map((it, i) => `<span class="pn" style="top:${n1(((i + 0.5) / n) * 100)}%;color:${i < n / 2 ? "var(--accent-ink)" : "var(--text)"}">${esc(it.label ?? String(i + 1))}</span>`).join("");
+  // Numbers: the apex layer is a triangle, so its number sits at the centroid (2/3 down), not the band middle,
+  // and every number is sized to the layer's width at that height so it never pokes out of the shape.
+  const nums = items.map((it, i) => {
+    const yc = i === 0 ? (2 / 3) / n : (i + 0.5) / n;
+    const widthAt = pw * yc; // the triangle's width at relative height yc
+    const size = Math.max(12, Math.min(px * 1.1, band * 0.42, widthAt * (i === 0 ? 0.42 : 0.5)));
+    return `<span class="pyn" style="top:${n1(yc * 100)}%;font-size:${n1(size)}px;color:${i < n / 2 ? "var(--accent-ink)" : "var(--text)"}">${esc(it.label ?? String(i + 1))}</span>`;
+  }).join("");
   void ctx;
-  return `<div class="dg-pyr" style="font-size:${n1(px)}px"><div class="tri" style="width:${n1(pw)}px"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${poly}</svg>${nums}</div><div class="lbs">${items.map((it) => `<div class="lb" style="height:${n1(lh)}px"><b>${rich(it.text)}</b>${it.detail ? `<span>${rich(it.detail)}</span>` : ""}</div>`).join("")}</div></div>`;
+  return `<div class="dg-pyr" style="font-size:${n1(px)}px;height:${n1(d.h)}px"><div class="tri" style="width:${n1(pw)}px;height:${n1(d.h)}px"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${poly}</svg>${nums}</div><div class="lbs">${items.map((it) => `<div class="lb" style="height:${n1(band)}px"><b>${rich(it.text)}</b>${it.detail ? `<span>${rich(it.detail)}</span>` : ""}</div>`).join("")}</div></div>`;
 }
 
 /** Positions on an ellipse in % (start at the top, clockwise). */
@@ -274,9 +284,9 @@ export const INFOGRAPHIC_CSS = `
 .dg-ba .pn.from{background:transparent;border-style:dashed}.dg-ba .pn .tt{font-size:1.5em}
 .dg-funnel{display:flex;flex-direction:column;align-items:center;gap:8px;height:100%}
 .dg-funnel .ly{display:flex;align-items:center;justify-content:center;gap:.7em;border-radius:12px;padding:0 1em;font-weight:600;line-height:1.15;text-align:center;overflow:hidden}.dg-funnel .ly b{font-family:var(--font-h);font-size:1.3em}
-.dg-pyr{display:flex;align-items:stretch;gap:2.2em;height:100%}.dg-pyr .tri{position:relative;flex:none}.dg-pyr .tri svg{width:100%;height:100%;display:block}
-.dg-pyr .pn{position:absolute;left:50%;transform:translate(-50%,-50%);font-family:var(--font-h);font-weight:700;font-size:1.1em}
-.dg-pyr .lbs{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;justify-content:center}.dg-pyr .lb{display:flex;flex-direction:column;justify-content:center;border-bottom:1px solid var(--line);line-height:1.2}.dg-pyr .lb b{font-family:var(--font-h);font-weight:var(--wh)}.dg-pyr .lb span{font-size:.8em;color:var(--muted)}
+.dg-pyr{display:flex;align-items:stretch;gap:2.2em;height:100%}.dg-pyr .tri{position:relative;flex:none}.dg-pyr .tri svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.dg-pyr .pyn{position:absolute;left:50%;transform:translate(-50%,-50%);font-family:var(--font-h);font-weight:700;line-height:1}
+.dg-pyr .lbs{flex:1;min-width:0;display:flex;flex-direction:column;gap:0;justify-content:flex-start}.dg-pyr .lb{box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;border-bottom:1px solid var(--line);line-height:1.2;padding-left:.2em}.dg-pyr .lb:last-child{border-bottom:0}.dg-pyr .lb b{font-family:var(--font-h);font-weight:var(--wh)}.dg-pyr .lb span{font-size:.8em;color:var(--muted)}
 .dg-rad{position:relative;width:100%;height:100%}.dg-rad>svg{position:absolute;inset:0;width:100%;height:100%}
 .dg-rad .nd{position:absolute;transform:translate(-50%,-50%);background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:.8em .9em;display:flex;flex-direction:column;align-items:center;text-align:center;gap:.3em;backdrop-filter:none}
 .dg-rad .gchip{display:inline-flex;align-items:center;justify-content:center;width:2em;height:2em;border-radius:50%;background:var(--soft);color:${ACC}}.dg-rad .gchip svg{width:1.1em;height:1.1em}.dg-rad .gchip b{font-size:.8em}

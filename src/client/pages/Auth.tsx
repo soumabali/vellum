@@ -24,13 +24,13 @@ export function AuthPage() {
       </div>
       <form className="auth-card" onSubmit={submit}>
         <h2>{setup ? "Create the owner account" : mode === "login" ? "Sign in" : "Create account"}</h2>
-        {setup && <p className="muted small">This first account becomes the admin. Registration closes after it.</p>}
+        {setup && <p className="muted small">This first account becomes the admin.</p>}
+        {mode === "register" && !setup && <p className="muted small">Free account, active right away. You'll add your own AI provider token in Settings.</p>}
         {mode === "register" && <label>Name<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required autoFocus /></label>}
         <label>Email<input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required autoFocus={mode === "login"} /></label>
         <label>Password<input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required minLength={mode === "register" ? 10 : 1} placeholder={mode === "register" ? "At least 10 characters" : ""} /></label>
         {error && <div className="error">{error}</div>}
         <button className="primary" disabled={busy}>{busy ? "Please wait…" : setup ? "Create account" : mode === "login" ? "Sign in" : "Create account"}</button>
-        <button type="button" className="ghost" disabled title="Coming soon">Continue with Google (coming soon)</button>
         {!setup && state.registrationOpen && <button type="button" className="link" onClick={() => setMode(mode === "login" ? "register" : "login")}>{mode === "login" ? "Create an account" : "I have an account"}</button>}
       </form>
     </div>

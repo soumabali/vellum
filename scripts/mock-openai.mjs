@@ -162,6 +162,17 @@ function plan(body) {
   const sys = msgs.find((m) => m.role === "system" || m.role === "developer");
   const all = msgs.map(textOf).join("\n");
   if (/single word OK/.test(all)) return { text: "OK" };
+  // Design-system ingest from an uploaded HTML deck (measurements only, never deck text).
+  if (sys && /^You are a design-system analyst/.test(textOf(sys))) {
+    const m = JSON.parse((all.match(/<measurements>([\s\S]*?)<\/measurements>/) ?? [, "{}"])[1]);
+    const accent = (m.colors?.all ?? []).map((c) => c.value).find((v) => /^#(?!0{6}|f{6})/i.test(v) && v !== m.colors?.background?.[0]?.value) ?? "#ff5a36";
+    return { json: {
+      name: "Ember Grid", description: "Dark editorial grid with an ember accent and serif display headlines.",
+      tokens: { colors: { accent }, typography: { headingFont: "Playfair Display", headingTracking: -0.03 }, layout: { radius: 14 } },
+      rules: { typography: ["Display serif for headlines, sans for body.", "Large numerals for KPIs."], layout: ["Three-column card grids.", "Generous outer margin."], do: ["Use the ember accent for one focal element per slide."], dont: ["Don't mix more than two typefaces."] },
+      insight: { summary: "Disciplined dark deck: serif display headlines over a three-column card grid.", strengths: ["Tokenized colors via CSS variables", "Clear KPI hierarchy"], components: ["kpi card", "card grid", "hero"], layoutPatterns: ["3-column grid", "full-bleed hero"], qualityScore: 82 },
+    } };
+  }
   if (sys && /^Summarize this presentation-editing/.test(textOf(sys))) return { text: "User is building a seed pitch deck for a Bali coffee roastery (Kopi Kintamani) raising $500K; asked for a line chart and a blue accent." };
   const last = [...msgs].reverse().find((m) => m.role === "user");
   const userText = textOf(last ?? {});
@@ -223,7 +234,7 @@ const server = http.createServer(async (req, res) => {
   const inTok = Math.ceil(raw.length / 4);
   const p = plan(body);
   const containsHtml = /<!doctype html|<section class="slide/i.test(raw);
-  console.log(`[mock] ${req.url} model=${body.model} bytes=${raw.length} ~${inTok} tok prefix=${hash}${cached ? " (same prefix -> cache hit)" : ""} tools=${(body.tools ?? []).map((t) => t.function?.name ?? t.name).join(",") || "-"} format=${body.response_format?.type ?? body.text?.format?.type ?? "-"} html_in_request=${containsHtml} -> ${p.tool ? "tool:" + p.tool.name : p.json ? `${p.json.ops.length} ops` : "text"}`);
+  console.log(`[mock] ${req.url} model=${body.model} bytes=${raw.length} ~${inTok} tok prefix=${hash}${cached ? " (same prefix -> cache hit)" : ""} tools=${(body.tools ?? []).map((t) => t.function?.name ?? t.name).join(",") || "-"} format=${body.response_format?.type ?? body.text?.format?.type ?? "-"} html_in_request=${containsHtml} -> ${p.tool ? "tool:" + p.tool.name : p.json ? `${p.json.ops?.length ?? 0} ops` : "text"}`);
   const content = p.json ? JSON.stringify(p.json) : p.text ?? "";
   const outTok = Math.ceil(content.length / 4);
   if (req.url.endsWith("/responses")) {

@@ -9,6 +9,13 @@ import { wantsRedesignAll } from "../src/worker/ai/context";
 import { DocumentSchema, LAYOUT_IDS, migrateDocument, emptyDocument } from "../src/shared/document";
 import { DESIGN_PRESETS, normalizeTokens } from "../src/shared/tokens";
 import { buildSystemPrefix } from "../src/worker/ai/prompt";
+import { extractDesign, heuristicProposal, heuristicInsight, normalizeColor, toPx, closestFont } from "../src/shared/ingest";
+import { DesignTokensSchema } from "../src/shared/tokens";
+import { makeSlug, newShortId, slugBase } from "../src/worker/services/presentations";
+import { shareMeta } from "../src/worker/services/public";
+import { contentCsp } from "../src/content/index";
+import { htmlToOutline } from "../src/worker/services/uploads";
+import { renderDeck } from "../src/shared/render/index";
 
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${extra ? "  " + extra : ""}`); if (!ok) failed++; };
@@ -203,4 +210,46 @@ const prefix = buildSystemPrefix({ packs: [], icons: ["rocket"], animations: [] 
 check("prefix is deterministic (byte-identical)", prefix === buildSystemPrefix({ packs: [], icons: ["rocket"], animations: [] }));
 check("prefix lists every layout and block type", LAYOUT_IDS.every((id) => prefix.includes(`- ${id}:`)) && ["heading", "steps", "shape", "card"].every((b) => prefix.includes(`- ${b} `) || prefix.includes(`- ${b}{`)));
 console.log(`prefix ~${Math.ceil(prefix.length / 3.6)} tokens (${prefix.length} chars)`);
+
+// ---- PT-6: ingest extraction, slugs, share meta, content CSP ----
+check("normalizeColor: hex/rgb/hsl, drops transparent", normalizeColor("#ABC") === "#aabbcc" && normalizeColor("rgb(255, 90, 54)") === "#ff5a36" && normalizeColor("hsl(0 100% 50%)") === "#ff0000" && normalizeColor("rgba(0,0,0,.2)") === null && normalizeColor("#00000020") === null);
+check("toPx: px/rem/clamp", toPx("24px") === 24 && toPx("1.5rem") === 24 && toPx("clamp(2rem, 5vw, 80px)") === 96);
+const deckHtml = `<html><head><link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&amp;family=DM+Sans&display=swap"><style>
+:root{--bg:#0b1020;--ink:#eef;--accent:#ff5a36;--r:14px}
+body{background:var(--bg);color:var(--ink);font-family:'DM Sans',sans-serif;font-size:20px}
+h1{font-family:'Playfair Display',serif;font-size:72px;letter-spacing:-0.03em;font-weight:700;text-transform:uppercase}
+.card{background:#151b33;border-radius:var(--r);padding:24px;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:24px}.kpi{color:var(--accent);font-size:64px}.muted{color:#8890aa}
+@media (max-width:800px){.grid{grid-template-columns:1fr}}</style></head>
+<body><section class="slide hero"><h1>Confidential revenue plan</h1><div class="grid"><div class="card kpi">42</div></div></section><script src="https://cdn.jsdelivr.net/npm/reveal.js/dist/reveal.js"></script></body></html>`;
+const x = extractDesign(deckHtml);
+check("extract: CSS vars resolved into colors by role", x.colors.background[0]?.value === "#0b1020" && x.colors.text.some((c) => c.value === "#ff5a36") && x.cssVars.some((v) => v.name === "--accent"));
+check("extract: fonts (heading vs body, Google Fonts)", x.fonts.headingFamily === "Playfair Display" && x.fonts.bodyFamily === "DM Sans" && x.fonts.googleFonts.includes("DM Sans"));
+check("extract: type scale, radius, spacing, layout, libraries", x.typeScale[0].px === 72 && x.radius[0].value === 14 && x.spacing.some((s) => s.value === 24) && x.layout.grid >= 1 && x.layout.mediaQueries === 1 && x.structure.libraries.includes("reveal.js") && x.uppercaseHeadings);
+check("extract: never contains deck text", !JSON.stringify(x).includes("Confidential") && !JSON.stringify(x).includes("revenue plan"));
+const prop = heuristicProposal(x, "board-deck.html");
+check("heuristic proposal is valid Vellum tokens", DesignTokensSchema.safeParse(prop.tokens).success && prop.tokens.colors.background === "#0b1020" && prop.tokens.colors.accent === "#ff5a36" && prop.tokens.typography.headingFont === "Playfair Display" && prop.tokens.typography.headingCase === "uppercase" && prop.tokens.layout.radius === 14);
+check("closestFont maps unknown fonts to installed ones", closestFont("Helvetica Neue", "heading") === "Space Grotesk" && closestFont("EB Garamond", "heading") === "Instrument Serif" && closestFont("Fira Code", "body") === "JetBrains Mono");
+check("proposal from empty CSS still valid", DesignTokensSchema.safeParse(heuristicProposal(extractDesign("<html><body><p>hi</p></body></html>")).tokens).success);
+const ins = heuristicInsight(x);
+check("heuristic insight: score + components, no text", ins.qualityScore > 50 && ins.components.includes("card") && ins.components.includes("kpi") && !JSON.stringify(ins).includes("Confidential"));
+check("htmlToOutline: per-section text for conversion, scripts dropped", /--- Slide 1 ---[\s\S]*Confidential revenue plan/.test(htmlToOutline(deckHtml)) && !htmlToOutline(deckHtml).includes("reveal.js"));
+const sid = newShortId();
+check("short id: 10 chars, unambiguous alphabet, random", /^[a-km-np-z2-9]{10}$/.test(sid) && sid !== newShortId());
+check("slug = name + short id", makeSlug("Q3 Board Update — Final!", "abcdefghij") === "q3-board-update-final-abcdefghij" && slugBase("   ") === "deck" && slugBase("Ünïcode Déck") === "unicode-deck");
+const shareBase = { id: "00000000-0000-0000-0000-000000000000", title: "Quarterly *Review*", description: "Plans & numbers", status: "public", document: emptyDocument("x") } as any;
+const pub = shareMeta(shareBase, "https://v.example/p/q-abc", false);
+check("share meta: og + twitter + noindex, escaped", pub.tags.includes('<meta property="og:title" content="Quarterly Review">') && pub.tags.includes('content="Plans &amp; numbers"') && pub.tags.includes('name="twitter:card" content="summary"') && pub.tags.includes('name="robots" content="noindex'));
+const locked = shareMeta({ ...shareBase, status: "password" }, "https://v.example/p/q-abc", true);
+check("share meta: password decks show title + Protected only", locked.tags.includes('og:description" content="Protected"') && !locked.tags.includes("Plans") && !locked.tags.includes('name="description"'));
+const csp = contentCsp("https://vellum.example");
+check("content CSP: sandbox without same-origin, framed only by the app, no forms/plugins", /sandbox allow-scripts/.test(csp) && !/allow-same-origin/.test(csp) && /frame-ancestors https:\/\/vellum\.example/.test(csp) && /form-action 'none'/.test(csp) && /object-src 'none'/.test(csp));
+
+// Pyramid: numbers use their own class (".pn" is the page-number class) and labels share the layer bands.
+const pyrDoc = migrateDocument({ ...emptyDocument("p"), slides: [{ id: "s1", layout: "freeform", blocks: [{ type: "diagram", variant: "pyramid", items: [{ text: "Vision" }, { text: "Strategy" }, { text: "Execution" }], col: 1, row: 1, w: 12, h: 6 }] }] });
+const pyrHtml = renderDeck(pyrDoc, normalizeTokens(DESIGN_PRESETS[1].tokens), { icons: {}, animations: {} } as any, { mode: "publish" } as any);
+check("pyramid numbers don't reuse the page-number class", /class="pyn"/.test(pyrHtml) && !/<span class="pn" style="top:/.test(pyrHtml));
+const bands = [...pyrHtml.matchAll(/class="lb" style="height:([\d.]+)px"/g)].map((m) => Number(m[1]));
+const triH = Number(pyrHtml.match(/class="tri" style="width:[\d.]+px;height:([\d.]+)px"/)?.[1]);
+check("pyramid label rows add up to the triangle height", bands.length === 3 && Math.abs(bands.reduce((a, b) => a + b, 0) - triH) < 1);
 process.exit(failed ? 1 : 0);

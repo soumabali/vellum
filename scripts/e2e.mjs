@@ -30,7 +30,7 @@ if (state.json.needsSetup) {
   check("register first user -> admin", r.status === 200 && r.json.user.role === "admin");
   cookie = "";
   const again = await call("/api/auth/register", { body: { name: "Other", email: "other@vellum.local", password: "another-password-1" } });
-  check("registration closed after first user", again.status === 403);
+  check("later registrations become regular users", again.status === 200 && again.json.user.role === "user");
 }
 const login = await call("/api/auth/login", { body: { email: EMAIL, password: PASSWORD } });
 check("login", login.status === 200 && !!cookie);

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, ApiError } from "../api";
+import { useAuth } from "../App";
+import { STATUS_LABEL } from "./Presentations";
 
 type Msg = { id: string; seq: number; role: "user" | "assistant"; content: string; meta: any; pending?: boolean };
 type Data = { presentation: any; messages: Msg[]; files: any[]; revisions: { current: number; min: number; max: number } };
@@ -19,6 +21,10 @@ export function StudioPage() {
   const [slideIdx, setSlideIdx] = useState(0);
   const [images, setImages] = useState<string[]>([]);
   const [toast, setToast] = useState("");
+  const [share, setShare] = useState(false);
+  const [converting, setConverting] = useState(false);
+  const { state } = useAuth();
+  const readOnly = !!state.impersonation;
   const frameRef = useRef<HTMLIFrameElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const idxRef = useRef(0);
@@ -82,6 +88,14 @@ export function StudioPage() {
     if (r?.url) setText((t) => `${t}${t ? "\n" : ""}Use this image on the current slide (image + text layout): ${r.url}`);
   };
   const publicUrl = `${location.origin}/p/${p.slug}`;
+  const isHtml = p.sourceKind === "html";
+  const deleted = p.status === "deleted";
+  const convert = async () => {
+    setConverting(true); setError(null);
+    try { setData(await api(`/presentations/${id}/convert`, { method: "POST" })); flash("Converted to Vellum slides"); }
+    catch (err) { const ae = err as ApiError; if (ae.data?.presentation) setData(ae.data); setError({ msg: ae.message, code: ae.data?.code }); }
+    finally { setConverting(false); }
+  };
   const canUndo = data.revisions.current > data.revisions.min;
   const canRedo = data.revisions.current < data.revisions.max;
 
@@ -90,28 +104,23 @@ export function StudioPage() {
       <header className="studio-top">
         <Link to="/" className="ghost small">← Decks</Link>
         <input className="deck-title" defaultValue={p.title} key={p.title} onBlur={(e) => e.target.value.trim() && e.target.value !== p.title && act(() => api(`/presentations/${id}`, { method: "PATCH", body: { title: e.target.value.trim() } }), "Renamed")} />
-        <span className={`status ${p.status}`}>{p.status === "public" ? "Public" : "Draft"}</span>
+        <span className={`status ${p.status}`}>{STATUS_LABEL[p.status] ?? p.status}</span>
+        {isHtml && <span className="badge">Uploaded HTML</span>}
         <div className="spacer" />
         <span className="muted small rev">rev {data.revisions.current}</span>
         <button className="ghost small" disabled={!canUndo} onClick={() => act(() => api(`/presentations/${id}/undo`, { method: "POST" }), "Undone")} title="Undo last change">↶ Undo</button>
         <button className="ghost small" disabled={!canRedo} onClick={() => act(() => api(`/presentations/${id}/redo`, { method: "POST" }), "Redone")} title="Redo">↷ Redo</button>
         <button className="ghost small" onClick={() => act(() => api(`/presentations/${id}/save`, { body: { label: "Saved checkpoint" } }), "Checkpoint saved")}>Save</button>
-        <a className="ghost small btn" href={`/api/presentations/${id}/preview`} target="_blank" rel="noreferrer">Present</a>
-        {p.status === "public" ? (
-          <>
-            <button className="ghost small" onClick={() => { navigator.clipboard?.writeText(publicUrl); flash("Link copied"); }}>Copy link</button>
-            <a className="ghost small btn" href={`/p/${p.slug}`} target="_blank" rel="noreferrer">Open public</a>
-            <button className="small" onClick={() => act(() => api(`/presentations/${id}/publish`, { method: "POST" }), "Public link updated")} disabled={p.publishedRevision === p.revision}>{p.publishedRevision === p.revision ? "Up to date" : "Update link"}</button>
-            <button className="ghost small danger" onClick={() => act(() => api(`/presentations/${id}/unpublish`, { method: "POST" }), "Back to draft")}>Unpublish</button>
-          </>
-        ) : (
-          <button className="primary small" disabled={!slides.length} onClick={() => act(() => api(`/presentations/${id}/publish`, { method: "POST" }), "Published")}>Publish</button>
-        )}
+        <a className="ghost small btn" href={isHtml ? p.contentUrl : `/api/presentations/${id}/preview`} target="_blank" rel="noreferrer">Present</a>
+        {p.status !== "draft" && !deleted && <button className="ghost small" onClick={() => { navigator.clipboard?.writeText(publicUrl); flash("Link copied"); }}>Copy link</button>}
+        {(p.status === "public" || p.status === "password") && !isHtml && p.publishedRevision !== p.revision && <button className="small" onClick={() => act(() => api(`/presentations/${id}/publish`, { method: "POST" }), "Shared link updated")}>Update link</button>}
+        <button className="primary small" disabled={deleted} onClick={() => setShare(true)}>Share</button>
       </header>
 
+      {deleted && <div className="notice bar">This presentation is in the Trash. <button className="small" onClick={() => act(() => api(`/presentations/${id}/restore`, { method: "POST" }), "Restored")}>Restore</button></div>}
       <div className="studio-body">
         <aside className="outline">
-          <div className="outline-head muted small">{slides.length} slides</div>
+          <div className="outline-head muted small">{isHtml ? "Uploaded HTML" : `${slides.length} slides`}</div>
           {slides.map((s, i) => (
             <button key={s.id} className={`ol-item ${i === slideIdx ? "on" : ""}`} onClick={() => goto(i)}>
               <span className="ol-n">{i + 1}</span>
@@ -119,17 +128,34 @@ export function StudioPage() {
               <span className="ol-l">{s.layout.replace("_", " ")}</span>
             </button>
           ))}
-          {!slides.length && <p className="muted small pad">Slides appear here once the chat drafts them.</p>}
+          {!slides.length && <p className="muted small pad">{isHtml ? "Shown as uploaded. Convert to Vellum format to get editable slides." : "Slides appear here once the chat drafts them."}</p>}
         </aside>
 
         <section className="stage-wrap">
-          <iframe ref={frameRef} key={previewSrc} title="Slide preview" className="preview-frame" src={previewSrc} sandbox="allow-scripts allow-popups" />
-          <div className="stage-hint muted small">Preview of revision {p.revision}. ← → or click the outline to move between slides. The chat edits the slide you're viewing by default.</div>
+          {isHtml ? (
+            <>
+              {/* Uploaded HTML only ever runs on the separate content origin, inside a sandbox without allow-same-origin. */}
+              <iframe title="Uploaded HTML (sandboxed, separate origin)" className="preview-frame" src={p.contentUrl ?? "about:blank"} sandbox="allow-scripts allow-popups" referrerPolicy="no-referrer" allowFullScreen />
+              <div className="stage-hint muted small">Original upload, shown as-is from the isolated content origin. Convert it to edit slides with chat.</div>
+            </>
+          ) : (
+            <>
+              <iframe ref={frameRef} key={previewSrc} title="Slide preview" className="preview-frame" src={previewSrc} sandbox="allow-scripts allow-popups" />
+              <div className="stage-hint muted small">Preview of revision {p.revision}. ← → or click the outline to move between slides. The chat edits the slide you're viewing by default.</div>
+            </>
+          )}
         </section>
 
         <aside className="chat">
           <div className="chat-list" ref={listRef}>
-            {data.messages.length === 0 && (
+            {isHtml && (
+              <div className="chat-empty">
+                <h3>Uploaded HTML deck</h3>
+                <p className="muted small">It's shared exactly as uploaded, with the same draft / public / password links. To edit it with chat, convert it: your AI provider rebuilds every slide as native Vellum slides using this deck's imported design system. The original upload is kept.</p>
+                <button className="primary" disabled={converting || readOnly} onClick={convert}>{converting ? "Converting…" : "Convert to Vellum format"}</button>
+              </div>
+            )}
+            {!isHtml && data.messages.length === 0 && (
               <div className="chat-empty">
                 <h3>Describe your presentation</h3>
                 <p className="muted small">Who is it for, what should they walk away with, and the facts or numbers to include. Attach notes as text files. Vellum returns structured changes; the renderer does the design.</p>
@@ -177,7 +203,7 @@ export function StudioPage() {
           )}
           {images.length > 0 && <div className="files">{images.map((src, i) => <span key={i} className="file-chip"><img src={src} alt="" /> image for this message<button className="x" onClick={() => setImages(images.filter((_, j) => j !== i))}>×</button></span>)}</div>}
 
-          <form className="composer" onSubmit={send}>
+          {!isHtml && !deleted && <form className="composer" onSubmit={send}>
             <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={slides.length ? `Ask for a change… (editing slide ${slideIdx + 1} by default)` : "Describe the deck you want…"}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} rows={3} />
             <div className="composer-bar">
@@ -187,10 +213,63 @@ export function StudioPage() {
               <div className="spacer" />
               <button className="primary small" disabled={busy || !text.trim()}>{busy ? "Working…" : "Send"}</button>
             </div>
-          </form>
+          </form>}
         </aside>
       </div>
+      {share && <ShareDialog p={p} onClose={() => setShare(false)} onSaved={(r) => { setData(r); }} flash={flash} />}
       {toast && <div className="toast">{toast}</div>}
+    </div>
+  );
+}
+
+/** Sharing: status (draft / public / password), the link name (short id is fixed), and the share-card description. */
+function ShareDialog({ p, onClose, onSaved, flash }: { p: any; onClose: () => void; onSaved: (r: any) => void; flash: (m: string) => void }) {
+  const [status, setStatus] = useState<"draft" | "public" | "password">(p.status === "deleted" ? "draft" : p.status);
+  const [password, setPassword] = useState("");
+  const [name, setName] = useState(p.slugName);
+  const [description, setDescription] = useState(p.description ?? "");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const url = `${location.origin}/p/${p.slug}`;
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setError("");
+    try {
+      let r: any = null;
+      if (name !== p.slugName || description !== (p.description ?? "")) r = await api(`/presentations/${p.id}`, { method: "PATCH", body: { slug: name, description } });
+      if (status !== p.status || (status === "password" && password)) r = await api(`/presentations/${p.id}/status`, { body: { status, ...(password ? { password } : {}) } });
+      if (r) onSaved(r);
+      flash(status === "draft" ? "Only you can open it" : "Sharing updated");
+      onClose();
+    } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+  };
+  const opts = [
+    ["draft", "Draft", "Only you. The link shows “not available” to everyone else."],
+    ["public", "Public", "Anyone with the link. Not indexed by search engines."],
+    ["password", "Password", "Anyone with the link and the password. Share previews show only the title."],
+  ] as const;
+  return (
+    <div className="modal-bg" onClick={onClose}>
+      <form className="modal share" onClick={(e) => e.stopPropagation()} onSubmit={save}>
+        <h2>Share</h2>
+        <fieldset className="choices">
+          {opts.map(([v, l, d]) => (
+            <label key={v} className={`choice ${status === v ? "on" : ""}`}><input type="radio" name="status" checked={status === v} onChange={() => setStatus(v)} /><span><b>{l}</b><span className="muted small">{d}</span></span></label>
+          ))}
+        </fieldset>
+        {status === "password" && (
+          <label>{p.hasPassword ? "New password (leave blank to keep the current one)" : "Password"}
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={4} required={!p.hasPassword} autoComplete="new-password" />
+            <span className="muted small">Changing it signs out everyone who unlocked the deck before.</span></label>
+        )}
+        <label>Link
+          <div className="slug-edit"><span className="muted">{location.host}/p/</span><input value={name} onChange={(e) => setName(e.target.value)} aria-label="Link name" /><span className="muted">-{p.shortId}</span></div>
+          <span className="muted small">The short id never changes. Renaming keeps old links working (they redirect).</span></label>
+        <label>Description for share previews
+          <textarea rows={2} maxLength={300} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Shown on link previews in chat apps (not for password decks)" /></label>
+        {status !== "draft" && <div className="row"><code className="link-preview">{url}</code><button type="button" className="ghost small" onClick={() => { navigator.clipboard?.writeText(url); flash("Link copied"); }}>Copy</button></div>}
+        {error && <div className="error">{error}</div>}
+        <div className="row end"><button type="button" className="ghost" onClick={onClose}>Cancel</button><button className="primary" disabled={busy}>{busy ? "Saving…" : "Save"}</button></div>
+      </form>
     </div>
   );
 }

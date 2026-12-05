@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { useAuth } from "../App";
 
 export function SettingsPage() {
+  const { state, refresh } = useAuth();
   const [s, setS] = useState<any>(null);
   const [form, setForm] = useState({ model: "", baseUrl: "https://api.openai.com/v1", token: "", apiMode: "chat_completions", capabilities: {} as any });
   const [status, setStatus] = useState<{ ok: boolean; msg: string } | null>(null);
@@ -55,6 +57,26 @@ export function SettingsPage() {
         <div className="row end"><button className="primary" disabled={busy}>{busy ? "Testing connection…" : "Save & test"}</button></div>
         {s?.lastTestedAt && <p className="muted small">Last tested {new Date(s.lastTestedAt).toLocaleString()} · {s.lastTestOk ? "OK" : "failed"}</p>}
       </form>
+      {state.user?.role !== "admin" && <DeleteAccount onDone={refresh} />}
     </div>
+  );
+}
+
+function DeleteAccount({ onDone }: { onDone: () => Promise<void> }) {
+  const [pw, setPw] = useState("");
+  const [err, setErr] = useState("");
+  const del = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!confirm("Delete your account, presentations and design systems permanently?")) return;
+    try { await api("/auth/delete-account", { body: { password: pw } }); await onDone(); } catch (x) { setErr((x as Error).message); }
+  };
+  return (
+    <form className="card stack danger-zone" onSubmit={del}>
+      <h3>Delete account</h3>
+      <p className="muted small">Removes your account, presentations, design systems and stored AI token. Public links stop working.</p>
+      <label>Confirm with your password<input type="password" value={pw} onChange={(e) => setPw(e.target.value)} required autoComplete="current-password" /></label>
+      {err && <div className="error">{err}</div>}
+      <div className="row end"><button className="ghost danger" disabled={!pw}>Delete my account</button></div>
+    </form>
   );
 }

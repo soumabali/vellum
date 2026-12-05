@@ -7,8 +7,11 @@ import { DesignSystemsPage } from "./pages/DesignSystems";
 import { DesignSystemEditor } from "./pages/DesignSystemEditor";
 import { StudioPage } from "./pages/Studio";
 import { SettingsPage } from "./pages/Settings";
+import { AdminPage } from "./pages/Admin";
+import { ImportPage } from "./pages/Import";
+import { IngestPage } from "./pages/Ingest";
 
-type AuthState = { user: User | null; needsSetup: boolean; registrationOpen: boolean };
+type AuthState = { user: User | null; needsSetup: boolean; registrationOpen: boolean; impersonation: { admin: User; expiresAt: string } | null };
 const AuthCtx = createContext<{ state: AuthState; refresh: () => Promise<void> }>(null!);
 export const useAuth = () => useContext(AuthCtx);
 
@@ -25,12 +28,40 @@ export function App() {
   return (
     <AuthCtx.Provider value={{ state, refresh }}>
       {!state.user ? <AuthPage /> : (
-        <Routes>
-          <Route path="/studio/:id" element={<StudioPage />} />
-          <Route path="*" element={<Shell />} />
-        </Routes>
+        <div className={`app-root${state.impersonation ? " impersonating" : ""}`}>
+          {state.impersonation && <ImpersonationBanner />}
+          <Routes>
+            <Route path="/studio/:id" element={<StudioPage />} />
+            <Route path="*" element={<Shell />} />
+          </Routes>
+        </div>
       )}
     </AuthCtx.Provider>
+  );
+}
+
+/** Always visible while an admin views someone else's account. Everything is read-only. */
+function ImpersonationBanner() {
+  const { state, refresh } = useAuth();
+  const nav = useNavigate();
+  const imp = state.impersonation!;
+  const [left, setLeft] = useState(() => new Date(imp.expiresAt).getTime() - Date.now());
+  useEffect(() => {
+    const t = setInterval(() => {
+      const ms = new Date(imp.expiresAt).getTime() - Date.now();
+      setLeft(ms);
+      if (ms <= 0) { clearInterval(t); refresh(); }
+    }, 1000);
+    return () => clearInterval(t);
+  }, [imp.expiresAt]);
+  const stop = async () => { await api("/auth/stop-impersonating", { method: "POST" }); await refresh(); nav("/admin"); };
+  const mm = Math.max(0, Math.floor(left / 60000)), ss = Math.max(0, Math.floor((left % 60000) / 1000));
+  return (
+    <div className="imp-banner" role="status">
+      <span className="imp-eye" aria-hidden="true">👁</span>
+      <span>Viewing as <b>{state.user!.name}</b> ({state.user!.email}) · read-only · ends in {mm}:{String(ss).padStart(2, "0")}</span>
+      <button className="small" onClick={stop}>Stop viewing</button>
+    </div>
   );
 }
 
@@ -46,6 +77,7 @@ function Shell() {
           <NavLink to="/" end>Presentations</NavLink>
           <NavLink to="/design-systems">Design systems</NavLink>
           <NavLink to="/settings">Settings</NavLink>
+          {state.user!.role === "admin" && !state.impersonation && <NavLink to="/admin">Admin</NavLink>}
         </nav>
         <div className="side-foot">
           <div className="who"><b>{state.user!.name}</b><span>{state.user!.email}</span>{state.user!.role === "admin" && <em className="pill">Admin</em>}</div>
@@ -58,6 +90,9 @@ function Shell() {
           <Route path="/design-systems" element={<DesignSystemsPage />} />
           <Route path="/design-systems/:id" element={<DesignSystemEditor />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/import" element={<ImportPage />} />
+          <Route path="/ingests/:id" element={<IngestPage />} />
+          {state.user!.role === "admin" && !state.impersonation && <Route path="/admin" element={<AdminPage />} />}
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>
       </main>

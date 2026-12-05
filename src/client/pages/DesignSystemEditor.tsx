@@ -123,7 +123,14 @@ export function DesignSystemEditor() {
           <label>Footer text<input value={tokens.chrome.footerText} maxLength={80} onChange={(e) => up("chrome.footerText", e.target.value)} placeholder="e.g. Confidential · Acme" /></label>
           <div className="two"><Sel path="background.texture" label="Background texture" options={["none", "glow", "grain", "dots", "grid"]} /><Check path="background.accentSlides" label="Accent color on section & closing slides" /></div>
         </section>
-        <div className="row between sticky-actions"><button className="danger ghost" onClick={remove}>Delete</button><button className="primary" onClick={save} disabled={!dirty}>{dirty ? "Save design system" : "Saved"}</button></div>
+        {ds.owned === false
+          ? <div className="notice sticky-actions">Global design system (read-only). Use it for new presentations; changes here are not saved.</div>
+          : <div className="row between sticky-actions"><button className="danger ghost" onClick={remove}>Delete</button><button className="primary" onClick={save} disabled={!dirty}>{dirty ? "Save design system" : "Saved"}</button></div>}
+        {Array.isArray(ds.rules?.do) && (
+          <details className="rules-box"><summary>Rules inferred from the HTML import</summary>
+            {(["typography", "layout", "do", "dont"] as const).map((k) => Array.isArray(ds.rules[k]) && ds.rules[k].length > 0 && <div key={k}><h4>{{ typography: "Typography", layout: "Layout", do: "Do", dont: "Don't" }[k]}</h4><ul>{ds.rules[k].map((r: string, i: number) => <li key={i}>{r}</li>)}</ul></div>)}
+          </details>
+        )}
       </div>
       <div className="editor-preview">
         <div className="muted small">Live preview on a sample deck · click inside and use ← → to browse slides</div>

@@ -26,7 +26,7 @@ export function DesignSystemsPage() {
     <div className="page">
       <header className="page-head">
         <div><h1>Design systems</h1><p className="muted">Colors, type, logo, layout rhythm, motion and chart style. Presentations snapshot one when they're created.</p></div>
-        <button className="primary" onClick={() => setCreating(true)}>New design system</button>
+        <div className="row"><Link className="btn ghost" to="/import?mode=design">Import from HTML</Link><button className="primary" onClick={() => setCreating(true)}>New design system</button></div>
       </header>
       {rows && rows.length === 0 && !creating && <div className="empty card"><h3>No design systems yet</h3><p className="muted">Start from a preset and make it yours.</p><button className="primary" onClick={() => setCreating(true)}>New design system</button></div>}
       {creating && (
@@ -46,7 +46,7 @@ export function DesignSystemsPage() {
         {rows?.map((d) => (
           <Link key={d.id} to={`/design-systems/${d.id}`} className="ds-card">
             <Swatches tokens={d.tokens} />
-            <div className="deck-meta"><b>{d.name}</b><span className="muted small">{d.tokens.typography.headingFont}</span></div>
+            <div className="deck-meta"><b>{d.name}</b><span className="muted small">{d.visibility === "global" ? <em className="pill">{d.owned ? "Global · yours" : "Global"}</em> : d.source === "ingest" ? "Imported" : d.tokens.typography.headingFont}</span></div>
           </Link>
         ))}
       </div>

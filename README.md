@@ -30,10 +30,12 @@ npm run db:setup          # = drizzle migrations + install all packs under ./pac
 
 # 3. App (Vite + the real Workers runtime via @cloudflare/vite-plugin)
 npm run dev               # http://127.0.0.1:8787
+npm run dev:content       # second origin for uploaded HTML: http://127.0.0.1:8795 (add CONTENT_ORIGIN=http://127.0.0.1:8795 to .dev.vars)
 ```
 
-Open http://127.0.0.1:8787 and create the owner account. **The first account becomes admin, and
-registration closes after it** (set `REGISTRATION_OPEN=true` in `wrangler.jsonc` vars to reopen).
+Open http://127.0.0.1:8787 and create the owner account. **The first account becomes admin.** After that,
+registration is open to anyone with email + password (accounts are active immediately, role `user`, no email
+verification). Set `REGISTRATION_OPEN="false"` in `wrangler.jsonc` to close it again.
 
 ### Using an AI provider
 
@@ -55,7 +57,10 @@ included in published HTML.
 
 ```bash
 npm run mock:openai &      # in another terminal, with npm run dev running
-node scripts/e2e.mjs       # 48 end-to-end checks: auth, settings test, design system, snapshot,
+node scripts/e2e-accounts.mjs  # 94 checks: open registration, rate limits, roles, admin, impersonation read-only + expiry,
+                               # audit log, draft/public/password/trash, unlock cookie, slug redirects, OG meta,
+                               # HTML upload + sandbox origin CSP, ingest preview/approve/promote, insight notes, convert
+node scripts/e2e.mjs       # 70 end-to-end checks: auth, settings test, design system, snapshot,
                            # chat create + patch, undo/redo, freeform create/update/reject/repair,
                            # save, publish (no external links, no-JS fallback), noindex, draft privacy
 npm run test:unit          # pure checks: every example/showcase slide validates on every preset, repair, fit,
@@ -73,7 +78,9 @@ npm run typecheck          # (tsc -p tsconfig.worker.json && tsc -p tsconfig.app
 |---|---|---|
 | `DATABASE_URL` | `.dev.vars` / `wrangler secret` | Postgres connection string (local or Neon). |
 | `APP_ENCRYPTION_KEY` | `.dev.vars` / `wrangler secret` | 32 random bytes, base64. Encrypts per-user AI tokens. Rotating it means users re-enter tokens. |
-| `REGISTRATION_OPEN` | `wrangler.jsonc` vars | `"true"` re-opens self-service sign-up after the first user. |
+| `REGISTRATION_OPEN` | `wrangler.jsonc` vars | Open sign-up unless `"false"` (kill switch; the first account is always allowed). |
+| `CONTENT_ORIGIN` | `wrangler.jsonc` vars / `.dev.vars` | Origin of the `vellum-content` Worker that serves uploaded HTML (`https://vellum-content.sudharmika.workers.dev`). |
+| `CONTENT_SIGNING_KEY` | `vellum-content` secret (CI) | `HMAC-SHA256(APP_ENCRYPTION_KEY, "vellum-content-signing-v1")`. The content Worker never gets the master key. |
 | `BLOCK_KNOWN_CRAWLERS` | `wrangler.jsonc` vars | `"true"` returns 403 to known search/AI crawler user agents (`src/worker/middleware/crawlers.ts`). |
 | `BUCKET` | R2 binding | Published decks, uploads. Simulated by Miniflare in `.wrangler/state` locally. |
 | `HYPERDRIVE` | optional binding | If present, the DB client uses it instead of `DATABASE_URL`. |
@@ -210,12 +217,47 @@ Unpublish removes the public object, so drafts are never reachable. Draft previe
 
 ---
 
+## Accounts, sharing and uploads
+
+- **Accounts.** Email + password (PBKDF2-SHA256, 100k iterations, WebCrypto). Sign-in is rate-limited per account+IP
+  (8 per 15 min) and per IP (40 per 15 min); registration per IP (5 per hour); counters live in Postgres
+  (`rate_limits`). No Turnstile (it needs dashboard-issued keys); no email verification; no Google sign-in.
+  Each user stores their own AI token (AES-GCM with `APP_ENCRYPTION_KEY`). Users can delete their own account in Settings.
+- **Admin** (`/admin`): user search, enable/disable (signs the user out), role change, reset password (one-time
+  temporary password), **View as** (impersonation): separate `vellum_imp` cookie, 30 minutes, read-only (every
+  non-GET API call returns 403 `read_only`), admins cannot be impersonated, a banner shows "Viewing as …".
+  All of it lands in `audit_log` (Audit tab). Insights and global design systems have their own tabs.
+- **Status.** `draft` (owner only; others get 404), `public`, `password` (server-rendered unlock form, PBKDF2 hash,
+  10 attempts per 15 min per IP+deck, signed `vp_{shortid}` cookie bound to `password_version`, so changing the
+  password logs everyone out), `deleted` (Trash for 30 days, restore as draft, purge on next list).
+- **URLs.** `/p/{name}-{shortid}`; the 10-char short id is random and never changes. Renames store the old slug in
+  `slug_redirects` (301). Any name with the right short id also redirects. Decks created before PT-6 keep their slug.
+- **Share previews.** `og:title`, `og:description`, `og:url`, `twitter:card=summary` injected into every `/p/` page
+  (HTMLRewriter into the static snapshot). Password decks show only the title + "Protected". No OG image yet.
+  `noindex` everywhere: meta tag, `X-Robots-Tag`, `robots.txt`, on both origins.
+- **HTML upload** (`/import`). The original is stored as-is (`uploads/{user}/{id}/original.html`); a served copy
+  moves inline `data:` URIs over 2 KB and side files into `content/{id}/assets/`. Limits: HTML 10 MB, asset 5 MB,
+  25 MB total, 200 assets, 30 uploads/hour. Uploaded HTML is **only** served by the `vellum-content` Worker
+  (`src/content/index.ts`, `wrangler.content.jsonc`) via short-lived HMAC-signed URLs, with
+  `CSP: sandbox allow-scripts …` (no `allow-same-origin`), `frame-ancestors` = the app, `connect-src 'self'`,
+  `form-action 'none'`, and inside `<iframe sandbox="allow-scripts allow-popups">`. Uploaded decks use the same
+  status / slug / password flow. **Convert to Vellum format** sends the text of each section to the user's own AI
+  provider as an attached file and rebuilds native slides.
+- **Design-system ingest.** `src/shared/ingest.ts` extracts colors (by role, CSS vars resolved), fonts (incl. Google
+  Fonts links), type scale, weights, tracking, spacing, radius, shadows, grid/flex patterns, libraries and class
+  vocabulary, never text. A heuristic maps it to Vellum tokens; if the user has an AI token, the model names the
+  system, adjusts tokens and writes rules (typography, layout, do/don't). The user previews (sample deck in the
+  proposed tokens + the original) and approves. Saved systems are private; an admin can promote one to global
+  (read-only for others, usable for new decks).
+- **Insight notes.** Every ingest by any user writes `insight_notes` (summary, strengths, components, layout
+  patterns, palette, fonts, quality score): design patterns only.
+
 ## Stubbed vs real
 
 | Area | Status |
 |---|---|
-| Email/password auth, DB sessions, first-user admin, closed registration | Real |
-| Google OAuth | Schema ready (`oauth_accounts`), `/api/auth/google/start` returns 501, button disabled |
+| Email/password auth, open registration, rate limits, DB sessions, roles | Real |
+| Google OAuth, email verification, Turnstile | Not built (out of scope) |
 | Design system CRUD, logo upload to R2, live preview | Real |
 | Presentation snapshot, JSON document, patches, revisions, undo/redo, save | Real |
 | OpenAI-compatible client (Chat Completions + Responses), settings test, encrypted token | Real; verified against the bundled mock, not yet against a live provider key |
@@ -224,7 +266,8 @@ Unpublish removes the public object, so drafts are never reachable. Draft previe
 | Asset packs: Phosphor, Lucide, useAnimations, Chart.js, fonts | Vendored + installed into the registry |
 | LottieFiles generative-icons, Apache ECharts | Not included yet; install as new packs (see below) |
 | Sound | Valid asset kind; no UI or renderer support yet |
-| Admin UI, multi-user management | Not built (role + `requireAdmin` middleware exist) |
+| Admin UI, impersonation, audit log, insights | Real |
+| OG images | Not built (text-only meta + `twitter:card=summary`) |
 
 ### Adding an asset pack
 Write a manifest `{ id, name, version, license, homepage, kinds, assets: [{ name, kind, tags, payload }] }` and run
