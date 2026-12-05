@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { BulletSchema, ChartSchema, str } from "./primitives";
 import type { DesignTokens } from "./tokens";
+import layoutsRegistry from "./registry/layouts.json";
 
 /**
  * Freeform layout: a 12 x 8 grid canvas (matches 16:9) of typed, safe blocks. The model never writes
@@ -152,8 +153,8 @@ function repairItems(v: unknown) {
   return v.map((it) => (typeof it === "string" ? { text: it } : it && typeof it === "object" ? Object.fromEntries(Object.entries(it as object).filter(([, x]) => x != null)) : it));
 }
 
-function repairBlock(raw: unknown, top: boolean, notes: string[], where: string): unknown {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+function repairBlock(raw: unknown, top: boolean, notes: string[], where: string): Record<string, unknown> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) { notes.push(`${where}: not a block object, removed`); return null; }
   const b: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (v !== null && v !== undefined) b[k] = v;
   if (typeof b.type === "string") {
@@ -197,27 +198,86 @@ function repairBlock(raw: unknown, top: boolean, notes: string[], where: string)
   if ("items" in b) b.items = repairItems(b.items);
   if (typeof b.grow === "string") b.grow = b.grow === "true";
   if (typeof b.bleed === "string") b.bleed = b.bleed === "true";
-  if (Array.isArray(b.blocks)) b.blocks = b.blocks.map((c, i) => repairBlock(c, false, notes, `${where}.blocks[${i}]`));
+  if (Array.isArray(b.blocks)) {
+    const kids = b.blocks.map((c, i) => repairBlock(c, false, notes, `${where}.blocks[${i}]`)).filter((c) => c !== null) as Record<string, unknown>[];
+    // a card inside a card is flattened into its parent
+    b.blocks = kids.flatMap((c) => { if (c.type === "card") { notes.push(`${where}: nested card flattened`); return Array.isArray(c.blocks) ? (c.blocks as Record<string, unknown>[]) : []; } return [c]; }).slice(0, 8);
+  }
+  return sanitizeBlock(b, notes, where);
+}
+
+const ENUM_FIELDS: Record<string, readonly string[]> = { size: SIZES, tone: TONES, tone2: TONES, enter: ENTERS, align: ALIGNS, valign: ALIGNS, layer: ["back", "front"], gap: GAPS, pad: GAPS, direction: DIRECTIONS, fit: ["cover", "contain"], ratio: RATIOS, trend: ["up", "down", "flat"], shape: SHAPES };
+const STRING_FIELDS = ["text", "label", "detail", "value", "author", "role", "alt", "url", "asset", "icon"];
+
+/** Drops what a block cannot use (unknown fields, invalid enum values, missing content) instead of rejecting the slide. Returns null when the block has nothing to show. */
+function sanitizeBlock(b: Record<string, unknown>, notes: string[], where: string): Record<string, unknown> | null {
+  if (!(BLOCK_TYPES as readonly string[]).includes(b.type as string)) return b; // unknown type: structural, reported by the validator
+  const type = b.type as BlockType;
+  const spec = BLOCK_SPECS[type];
+  for (const k of STRING_FIELDS) if (typeof b[k] === "number") b[k] = String(b[k]);
+  for (const [k, vals] of Object.entries(ENUM_FIELDS)) if (k in b && !vals.includes(b[k] as string)) { notes.push(`${where}: ${k} "${String(b[k])}" is not valid, ignored`); delete b[k]; }
+  if (b.variant !== undefined && !(spec.variants ?? []).includes(String(b.variant))) { notes.push(`${where}: variant "${String(b.variant)}" is not valid for ${type}, ignored`); delete b.variant; }
+  const allowed = new Set(allowedFields(type, type === "card"));
+  for (const k of Object.keys(b)) if (!allowed.has(k)) { notes.push(`${where}: field "${k}" is not used by ${type} blocks, ignored`); delete b[k]; }
+  if (Array.isArray(b.items)) b.items = (b.items as unknown[]).slice(0, type === "steps" ? 6 : 8);
+  if (type === "shape" && !b.shape) b.shape = "blob";
+  for (const k of spec.required) {
+    const v = b[k];
+    if (v === undefined || v === "" || (Array.isArray(v) && v.length === 0)) { notes.push(`${where}: ${type} block without "${k}" removed`); return null; }
+  }
+  if (type === "steps" && Array.isArray(b.items) && b.items.length < 2) { notes.push(`${where}: steps block needs 2+ items, removed`); return null; }
   return b;
 }
 
+/** Keeps a block's grid coordinates integral and inside the 12x8 grid. */
+function clampPlacement(b: Record<string, unknown> | null, notes: string[], where: string) {
+  if (!b) return b;
+  const lim: Record<string, number> = { col: GRID_COLS, row: GRID_ROWS, w: GRID_COLS, h: GRID_ROWS };
+  for (const [k, max] of Object.entries(lim)) {
+    if (b[k] === undefined) continue;
+    const n = Number(b[k]);
+    if (!Number.isFinite(n)) { delete b[k]; continue; }
+    b[k] = clamp(Math.round(n), 1, max);
+  }
+  if (typeof b.col === "number" && typeof b.w === "number" && b.col + b.w - 1 > GRID_COLS) { b.w = GRID_COLS - b.col + 1; notes.push(`${where}: width trimmed to the grid`); }
+  if (typeof b.row === "number" && typeof b.h === "number" && b.row + b.h - 1 > GRID_ROWS) { b.h = GRID_ROWS - b.row + 1; notes.push(`${where}: height trimmed to the grid`); }
+  return b;
+}
+
+const LAYOUT_LIST = layoutsRegistry.map((l) => l.id);
+const LAYOUT_VARIANT_MAP: Record<string, string[]> = Object.fromEntries(layoutsRegistry.map((l) => [l.id, (l as { variants?: string[] }).variants ?? []]));
+const SLIDE_ENUMS: Record<string, readonly string[]> = { background: ["default", "surface", "accent", "inverse", "gradient", "aurora", "dots", "grid", "image"], align: ["left", "center"], density: ["compact", "comfortable", "airy"], cards: ["outline", "solid", "soft", "flat"] };
+/** Best-effort mapping of an unknown layout id to the closest real one. */
+function guessLayout(l: string): string {
+  const rules: [RegExp, string][] = [[/free|bento|grid|canvas|custom|collage|dashboard|infograph/, "freeform"], [/column|pillar|feature|card/, "two_column"], [/compar|versus|vs|pros|cons|before|after/, "comparison"], [/time|step|road|process|flow|journey|milestone/, "timeline"], [/stat|number|metric|kpi|figure/, "stat"], [/chart|graph|plot|data/, "chart"], [/quote|testimon/, "quote"], [/image|photo|picture|media|visual/, "image_text"], [/title|cover|hero|intro|opening|welcome/, "title"], [/section|divider|chapter|break/, "section"], [/clos|end|thank|cta|contact|outro|final/, "closing"]];
+  for (const [re, id] of rules) if (re.test(l)) return id;
+  return "content";
+}
+
 /** Repairs a raw slide object before validation. Returns a new object plus human-readable notes. */
-export function repairSlide(raw: unknown): { slide: unknown; notes: string[] } {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { slide: raw, notes: [] };
+export function repairSlide(raw: unknown): { slide: Record<string, unknown>; notes: string[] } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { slide: raw as Record<string, unknown>, notes: [] };
   const notes: string[] = [];
   const s: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (v !== null && v !== undefined) s[k] = v;
   const id = typeof s.id === "string" ? s.id : "?";
   if (typeof s.layout === "string") {
     const l = norm(s.layout);
-    const mapped = LAYOUT_ALIASES[l] ?? l;
-    if (mapped !== s.layout) { if (LAYOUT_ALIASES[l]) notes.push(`slide ${id}: layout "${s.layout}" -> "${mapped}"`); s.layout = mapped; }
+    let mapped = LAYOUT_ALIASES[l] ?? l;
+    if (!LAYOUT_LIST.includes(mapped)) mapped = guessLayout(l);
+    if (mapped === "freeform" && !Array.isArray(s.blocks)) mapped = "content";
+    if (mapped !== s.layout) { notes.push(`slide ${id}: layout "${s.layout}" -> "${mapped}"`); s.layout = mapped; }
   }
   if (Array.isArray(s.blocks) && s.blocks.length && s.layout !== "freeform") { notes.push(`slide ${id}: has blocks, layout set to "freeform"`); s.layout = "freeform"; }
   if (typeof s.background === "string") { const bg = norm(s.background); s.background = BG_ALIASES[bg] ?? bg; }
   for (const k of ["align", "density", "cards", "variant"]) if (typeof s[k] === "string") s[k] = norm(s[k]);
   if (s.align === "centre" || s.align === "centered" || s.align === "middle") s.align = "center";
-  if (Array.isArray(s.blocks)) s.blocks = s.blocks.map((b, i) => repairBlock(b, true, notes, `blocks[${i}]`));
+  if (Array.isArray(s.blocks)) s.blocks = s.blocks.map((b, i) => clampPlacement(repairBlock(b, true, notes, `blocks[${i}]`), notes, `blocks[${i}]`)).filter((b) => b !== null).slice(0, MAX_BLOCKS);
+  for (const [k, vals] of Object.entries(SLIDE_ENUMS)) if (k in s && !vals.includes(s[k] as string)) { notes.push(`slide ${id}: ${k} "${String(s[k])}" is not valid, ignored`); delete s[k]; }
+  if (s.background === "image" && !s.backgroundImage) { notes.push(`slide ${id}: background "image" needs an image, ignored`); delete s.background; }
+  if (typeof s.layout === "string" && s.variant !== undefined && s.variant !== "default" && !(LAYOUT_VARIANT_MAP[s.layout] ?? []).includes(String(s.variant))) { notes.push(`slide ${id}: variant "${String(s.variant)}" does not exist for ${s.layout}, ignored`); delete s.variant; }
+  if (s.layout !== "freeform" && "blocks" in s && !(Array.isArray(s.blocks) && s.blocks.length)) delete s.blocks;
+  if (s.layout === "freeform" && !(Array.isArray(s.blocks) && s.blocks.length)) { notes.push(`slide ${id}: freeform slide without usable blocks, shown as "content"`); s.layout = "content"; }
   return { slide: s, notes };
 }
 
@@ -245,7 +305,6 @@ export function checkBlock(b: Block | LeafBlock, top: boolean, path: (string | n
   if (!spec.variants && bag.variant !== undefined) out.push({ path: [...path, "variant"], message: `"${t}" blocks have no variants` });
   if (t === "steps" && Array.isArray(bag.items) && (bag.items.length < 2 || bag.items.length > 6)) out.push({ path: [...path, "items"], message: `"steps" needs 2-6 items (got ${bag.items.length})` });
   if (top) {
-    for (const k of ["col", "row", "w", "h"] as const) if (bag[k] === undefined) out.push({ path: [...path, k], message: `top-level blocks need col, row, w and h (grid is ${GRID_COLS} columns x ${GRID_ROWS} rows)` });
     const { col, row, w, h } = bag as Record<string, number | undefined>;
     if (col && w && col + w - 1 > GRID_COLS) out.push({ path: [...path, "w"], message: `col ${col} + w ${w} runs past column ${GRID_COLS}` });
     if (row && h && row + h - 1 > GRID_ROWS) out.push({ path: [...path, "h"], message: `row ${row} + h ${h} runs past row ${GRID_ROWS}` });
@@ -253,18 +312,9 @@ export function checkBlock(b: Block | LeafBlock, top: boolean, path: (string | n
   if (t === "card" && Array.isArray(bag.blocks)) (bag.blocks as LeafBlock[]).forEach((c, i) => checkBlock(c, false, [...path, "blocks", i], out));
 }
 
-const SURFACE_TYPES = new Set<BlockType>(["card", "image", "shape", "divider", "spacer"]);
 export function checkBlocks(blocks: Block[], path: (string | number)[], out: Issue[]) {
   if (blocks.length > MAX_BLOCKS) out.push({ path, message: `at most ${MAX_BLOCKS} top-level blocks per slide (got ${blocks.length}); group related blocks in a card` });
   blocks.forEach((b, i) => checkBlock(b, true, [...path, i], out));
-  // text-like blocks must not sit on top of each other (surfaces such as cards, images and shapes may be overlaid)
-  for (let i = 0; i < blocks.length; i++) for (let j = i + 1; j < blocks.length; j++) {
-    const a = blocks[i], c = blocks[j];
-    if (SURFACE_TYPES.has(a.type as BlockType) || SURFACE_TYPES.has(c.type as BlockType)) continue;
-    if (![a.col, a.row, a.w, a.h, c.col, c.row, c.w, c.h].every((n) => typeof n === "number")) continue;
-    const ox = a.col! < c.col! + c.w! && c.col! < a.col! + a.w!, oy = a.row! < c.row! + c.h! && c.row! < a.row! + a.h!;
-    if (ox && oy) out.push({ path: [...path, j], message: `"${c.type}" (cols ${c.col}-${c.col! + c.w! - 1}, rows ${c.row}-${c.row! + c.h! - 1}) overlaps "${a.type}" at blocks[${i}] (cols ${a.col}-${a.col! + a.w! - 1}, rows ${a.row}-${a.row! + a.h! - 1}). Move or resize one; only cards, images and shapes may be overlaid` });
-  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -336,29 +386,186 @@ export function estimateHeight(b: Block | LeafBlock, width: number, t: DesignTok
 /** Minimum width (px) a stat's number needs; it never wraps. */
 const statWidth = (b: Block | LeafBlock, t: DesignTokens) => (b.value?.length ?? 0) * fsPx(t, (b.size ?? "3xl") as (typeof SIZES)[number]) * 0.6;
 
-/** Auto-shrinks text size where text clearly overflows its area; returns errors for what cannot be saved. */
-export function fitBlocks(blocks: Block[], t: DesignTokens, density: string | undefined, notes: string[], errors: string[]): Block[] {
+// ---------------------------------------------------------------------------------------------
+// Geometry repair: overlaps and overflow are fixed, not rejected. Order of preference for text:
+// step the size down, grow the block into free grid space, shrink to the floor sizes, truncate last.
+// ---------------------------------------------------------------------------------------------
+type Rect = { c0: number; c1: number; r0: number; r1: number };
+const rectOf = (b: Block): Rect => ({ c0: b.col!, c1: b.col! + b.w! - 1, r0: b.row!, r1: b.row! + b.h! - 1 });
+const hit = (a: Rect, c: Rect) => a.c0 <= c.c1 && c.c0 <= a.c1 && a.r0 <= c.r1 && c.r0 <= a.r1;
+const placed = (b: Block) => [b.col, b.row, b.w, b.h].every((n) => typeof n === "number");
+const NO_COLLIDE = new Set<BlockType>(["shape", "divider", "spacer"]);
+/** Blocks that occupy grid space for text purposes (everything except decorations). */
+const occupies = (b: Block) => !NO_COLLIDE.has(b.type as BlockType);
+/** Text-like blocks may not overlap each other; cards, images and shapes may be layered. */
+const SURFACES = new Set<BlockType>(["card", "image", "shape", "divider", "spacer"]);
+const isTexty = (b: Block) => !SURFACES.has(b.type as BlockType);
+
+function freeAt(blocks: Block[], self: Block, r: Rect) {
+  return r.c0 >= 1 && r.c1 <= GRID_COLS && r.r0 >= 1 && r.r1 <= GRID_ROWS && !blocks.some((o) => o !== self && occupies(o) && placed(o) && hit(r, rectOf(o)));
+}
+
+function placeMissing(blocks: Block[], t: DesignTokens, density: string | undefined, notes: string[]) {
+  const g = gridMetrics(t, density);
+  blocks.forEach((b, i) => {
+    if (placed(b)) return;
+    const wide = ["heading", "text", "list", "steps", "quote", "chart"].includes(b.type);
+    b.col ??= 1;
+    b.w ??= wide ? GRID_COLS - b.col + 1 : Math.min(4, GRID_COLS - b.col + 1);
+    if (b.h === undefined) {
+      const need = estimateHeight(b, b.w * g.colW + (b.w - 1) * g.gap, t);
+      b.h = clamp(Math.ceil((need + g.gap) / (g.rowH + g.gap)), 1, GRID_ROWS);
+    }
+    if (b.row === undefined) {
+      let row = GRID_ROWS - b.h + 1;
+      for (let r = 1; r + b.h - 1 <= GRID_ROWS; r++) if (freeAt(blocks, b, { c0: b.col, c1: b.col + b.w - 1, r0: r, r1: r + b.h - 1 })) { row = r; break; }
+      b.row = row;
+    }
+    notes.push(`blocks[${i}] ${b.type}: placed automatically at col ${b.col}, row ${b.row} (${b.w}x${b.h})`);
+  });
+}
+
+/** Resolves overlaps between text-like blocks by shrinking one side (smallest relative loss), else relocating the later block. */
+function resolveOverlaps(blocks: Block[], notes: string[], errors: string[]) {
+  for (let pass = 0; pass < 40; pass++) {
+    let pair: [number, number] | null = null;
+    outer: for (let i = 0; i < blocks.length; i++) for (let j = i + 1; j < blocks.length; j++) {
+      const a = blocks[i], c = blocks[j];
+      if (!isTexty(a) || !isTexty(c) || !placed(a) || !placed(c)) continue;
+      if (hit(rectOf(a), rectOf(c))) { pair = [i, j]; break outer; }
+    }
+    if (!pair) return;
+    const A = blocks[pair[0]], B = blocks[pair[1]];
+    const ra = rectOf(A), rb = rectOf(B);
+    type Fix = { cost: number; apply: () => void };
+    const fixes: Fix[] = [];
+    // horizontal: one starts to the right of the other's start
+    if (rb.c0 > ra.c0 && rb.c0 - ra.c0 >= 2) fixes.push({ cost: (ra.c1 - rb.c0 + 1) / A.w!, apply: () => { A.w = rb.c0 - ra.c0; } });
+    if (rb.c0 > ra.c0 && rb.c1 - ra.c1 >= 2 && ra.c1 < rb.c1) fixes.push({ cost: (ra.c1 - rb.c0 + 1) / B.w! + 0.05, apply: () => { B.col = ra.c1 + 1; B.w = rb.c1 - ra.c1; } });
+    if (ra.c0 > rb.c0 && ra.c0 - rb.c0 >= 2) fixes.push({ cost: (rb.c1 - ra.c0 + 1) / B.w!, apply: () => { B.w = ra.c0 - rb.c0; } });
+    if (ra.c0 > rb.c0 && ra.c1 - rb.c1 >= 2 && rb.c1 < ra.c1) fixes.push({ cost: (rb.c1 - ra.c0 + 1) / A.w! + 0.05, apply: () => { A.col = rb.c1 + 1; A.w = ra.c1 - rb.c1; } });
+    // vertical
+    if (rb.r0 > ra.r0) fixes.push({ cost: (ra.r1 - rb.r0 + 1) / A.h! + 0.1, apply: () => { A.h = rb.r0 - ra.r0; } });
+    if (ra.r0 > rb.r0) fixes.push({ cost: (rb.r1 - ra.r0 + 1) / B.h! + 0.1, apply: () => { B.h = ra.r0 - rb.r0; } });
+    fixes.sort((x, y) => x.cost - y.cost);
+    const before = `${B.type} (cols ${rb.c0}-${rb.c1}, rows ${rb.r0}-${rb.r1}) vs ${A.type} (cols ${ra.c0}-${ra.c1}, rows ${ra.r0}-${ra.r1})`;
+    if (fixes.length && fixes[0].cost < 0.75) { fixes[0].apply(); notes.push(`overlap resolved by resizing: ${before}`); continue; }
+    // relocate B to the first free spot (same size, then shorter/narrower)
+    let moved = false;
+    for (const scale of [1, 0.75, 0.5]) {
+      const h = Math.max(1, Math.round(B.h! * scale)), w = Math.max(1, Math.round(B.w! * (scale === 1 ? 1 : 0.85)));
+      for (let r = 1; r + h - 1 <= GRID_ROWS && !moved; r++) for (let c = 1; c + w - 1 <= GRID_COLS && !moved; c++) {
+        const rect = { c0: c, c1: c + w - 1, r0: r, r1: r + h - 1 };
+        if (!blocks.some((o) => o !== B && isTexty(o) && placed(o) && hit(rect, rectOf(o)))) { B.col = c; B.row = r; B.w = w; B.h = h; moved = true; }
+      }
+      if (moved) break;
+    }
+    if (moved) { notes.push(`overlap resolved by moving: ${before}`); continue; }
+    errors.push(`no free space for ${B.type} on the grid; the slide has too much text for one canvas, split it over two slides`);
+    return;
+  }
+}
+
+const MIN_SIZE: Partial<Record<BlockType, (typeof SIZES)[number]>> = { heading: "m", text: "xs", list: "xs", quote: "s", stat: "xl", steps: "xs", icon: "m" };
+const SIZED = new Set<BlockType>(["heading", "text", "list", "stat", "quote", "icon", "steps"]);
+const sizeOf = (b: Block | LeafBlock) => (b.size ?? BLOCK_SPECS[b.type as BlockType].defaultSize ?? "m") as (typeof SIZES)[number];
+/** Steps a block's type size down; returns false when it is at its floor. */
+function stepDown(b: Block | LeafBlock, floorToo = false): boolean {
+  const type = b.type as BlockType;
+  if (!SIZED.has(type)) return false;
+  const cur = sizeIndex(sizeOf(b));
+  const floor = sizeIndex(MIN_SIZE[type] ?? "xs");
+  if (cur <= floor) return false;
+  b.size = floorToo ? SIZES[floor] : SIZES[cur - 1];
+  return true;
+}
+const trunc = (s: string | undefined, max: number) => {
+  if (!s || s.length <= max) return s;
+  const cut = s.slice(0, Math.max(8, max - 1));
+  const sp = cut.lastIndexOf(" ");
+  return (sp > max * 0.6 ? cut.slice(0, sp) : cut).replace(/[\s,;:.\-–]+$/, "") + "…";
+};
+/** Shortens the longest text in a block by 25%; false when nothing left to cut. */
+function truncateOnce(b: Block | LeafBlock): boolean {
+  const kids = (b as Block).blocks as LeafBlock[] | undefined;
+  if (kids?.length) {
+    const cand = kids.slice().sort((x, y) => textLen(y) - textLen(x))[0];
+    return cand ? truncateOnce(cand) : false;
+  }
+  if (b.type === "list" || b.type === "steps") {
+    const items = b.items ?? [];
+    const withDetail = items.filter((i) => i.detail);
+    if (withDetail.length) { // details go first, they are secondary
+      const it = withDetail.sort((x, y) => y.detail!.length - x.detail!.length)[0];
+      if (it.detail!.length > 24) it.detail = trunc(it.detail, Math.floor(it.detail!.length * 0.7)); else delete it.detail;
+      return true;
+    }
+    const it = items.slice().sort((x, y) => y.text.length - x.text.length)[0];
+    if (it && it.text.length > 28) { it.text = trunc(it.text, Math.floor(it.text.length * 0.75))!; return true; }
+    if (items.length > 2) { items.pop(); return true; }
+    return false;
+  }
+  const key = (b.type === "stat" ? (b.detail ? "detail" : "label") : "text") as "text" | "detail" | "label";
+  const cur = b[key];
+  if (typeof cur === "string" && cur.length > 28) { (b as Record<string, unknown>)[key] = trunc(cur, Math.floor(cur.length * 0.75)); return true; }
+  if (b.type === "stat" && b.detail) { delete b.detail; return true; }
+  return false;
+}
+const textLen = (b: Block | LeafBlock): number => ((b as Block).blocks ?? []).reduce((s, k) => s + textLen(k), 0) + (b.text?.length ?? 0) + (b.detail?.length ?? 0) + (b.label?.length ?? 0) + (b.items ?? []).reduce((s, i) => s + i.text.length + (i.detail?.length ?? 0), 0);
+
+function growInto(blocks: Block[], b: Block, g: ReturnType<typeof gridMetrics>, t: DesignTokens): boolean {
+  let grew = false;
+  const fits = () => estimateHeight(b, b.w! * g.colW + (b.w! - 1) * g.gap, t) <= (b.h! * g.rowH + (b.h! - 1) * g.gap) * 1.04;
+  while (!fits() && b.row! + b.h! - 1 < GRID_ROWS && freeAt(blocks, b, { ...rectOf(b), r1: b.row! + b.h! })) { b.h!++; grew = true; }
+  let guard = 0;
+  while (!fits() && guard++ < GRID_COLS) {
+    const r = rectOf(b);
+    if (r.c1 < GRID_COLS && freeAt(blocks, b, { ...r, c1: r.c1 + 1 })) { b.w!++; grew = true; }
+    else if (r.c0 > 1 && freeAt(blocks, b, { ...r, c0: r.c0 - 1 })) { b.col!--; b.w!++; grew = true; }
+    else break;
+  }
+  return grew;
+}
+
+/** Repairs placement, overlaps and text overflow in place of rejecting. Errors only when a slide cannot be laid out at all. */
+export function repairGeometry(blocks: Block[], t: DesignTokens, density: string | undefined, notes: string[], errors: string[]): Block[] {
   const g = gridMetrics(t, density);
   const out = structuredClone(blocks);
+  placeMissing(out, t, density, notes);
+  resolveOverlaps(out, notes, errors);
+  if (errors.length) return out;
+  const dims = (b: Block) => ({ width: b.w! * g.colW + (b.w! - 1) * g.gap, height: b.h! * g.rowH + (b.h! - 1) * g.gap });
   out.forEach((b, i) => {
-    if (typeof b.col !== "number" || typeof b.row !== "number" || typeof b.w !== "number" || typeof b.h !== "number") return;
-    const width = b.w * g.colW + (b.w - 1) * g.gap, height = b.h * g.rowH + (b.h - 1) * g.gap;
-    const adjustable = ["heading", "text", "list", "stat", "quote", "icon", "steps"].includes(b.type);
-    const need = () => estimateHeight(b, width, t);
-    const wide = () => (b.type === "stat" ? statWidth(b, t) > width : false);
-    let guard = 0;
-    while (adjustable && (need() > height * 1.04 || wide()) && guard++ < 3) {
-      const cur = sizeIndex(b.size ?? BLOCK_SPECS[b.type as BlockType].defaultSize ?? "m");
-      if (cur <= 0 || (b.type === "text" && cur <= sizeIndex("s")) || (b.type === "heading" && cur <= sizeIndex("l"))) break;
-      const prev = b.size ?? BLOCK_SPECS[b.type as BlockType].defaultSize;
-      b.size = SIZES[cur - 1];
-      if (guard === 1) notes.push(`blocks[${i}] ${b.type}: size ${prev} -> ${b.size} to fit ${b.w}x${b.h} cells`);
+    const type = b.type as BlockType;
+    const adjustable = ["heading", "text", "list", "stat", "quote", "steps", "icon", "card"].includes(type);
+    if (!adjustable) return;
+    const label = `blocks[${i}] ${type}`;
+    const need = () => estimateHeight(b, dims(b).width, t);
+    const overflow = () => need() > dims(b).height * 1.04 || (type === "stat" && statWidth(b, t) > dims(b).width);
+    if (!overflow()) return;
+    const actions: string[] = [];
+    const shrinkAll = (toFloor: boolean) => {
+      if (type === "card") { let any = false; for (const k of (b.blocks ?? []) as LeafBlock[]) any = stepDown(k, toFloor) || any; return any; }
+      return stepDown(b, toFloor);
+    };
+    // steps laid out in a row become unreadable when each item gets a narrow slice: switch to a column
+    if (type === "steps" && (b.direction ?? "row") === "row" && (b.items?.length ?? 0) >= 3 && dims(b).width / b.items!.length < 190) { b.direction = "column"; actions.push("vertical"); }
+    // 1) use free grid space first (keeps type large)
+    if (overflow() && growInto(out, b, g, t)) actions.push("grown");
+    // 2) step the type size down, a little at a time
+    for (let k = 0; k < 2 && overflow(); k++) if (shrinkAll(false)) { if (!actions.includes("size")) actions.push("size"); } else break;
+    // 3) smaller sizes still, tighter card padding
+    if (overflow()) {
+      for (let k = 0; k < 6 && overflow(); k++) if (!shrinkAll(false)) break; else if (!actions.includes("size")) actions.push("size");
+      if (type === "card" && overflow() && (b.pad ?? "m") !== "s" && (b.pad ?? "m") !== "none") { b.pad = "s"; actions.push("padding"); }
+      if (type === "card" && overflow() && (b.gap ?? "m") !== "s" && (b.gap ?? "m") !== "none") { b.gap = "s"; }
     }
-    const final = need();
-    if ((final > height * 1.3 || wide()) && !["chart", "image", "shape", "divider", "spacer"].includes(b.type)) {
-      const label = b.text ?? b.value ?? b.label ?? b.items?.[0]?.text ?? b.blocks?.map((k) => k.text ?? k.value).find(Boolean) ?? "";
-      errors.push(`blocks[${i}] ${b.type}${label ? ` "${plainText(label).slice(0, 40)}${plainText(label).length > 40 ? "..." : ""}"` : ""} cannot fit its ${b.w} col x ${b.h} row area at size ${b.size ?? BLOCK_SPECS[b.type as BlockType].defaultSize ?? "m"} (needs about ${Math.ceil(final / g.rowH)} rows, has ${b.h}${wide() ? "; the number is wider than the cell" : ""}). Shorten the text, give it more cols/rows, or use a smaller size`);
-    }
+    // 4) last resort: shorten text
+    let cuts = 0;
+    while (overflow() && cuts < 40 && truncateOnce(b)) { cuts++; if (shrinkAll(false)) actions.push("size"); }
+    if (cuts) actions.push("shortened");
+    if (overflow() && type !== "stat" && need() > dims(b).height * 1.6) errors.push(`${label} cannot be fitted into the ${b.w} col x ${b.h} row area`);
+    if (actions.length) notes.push(`${label} adjusted to fit (${[...new Set(actions)].join(", ")}) in ${b.w}x${b.h} cells`);
   });
   return out;
 }
@@ -389,4 +596,36 @@ Block types:
 ${BLOCK_TYPES.map((t) => f(t)).join("\n")}
 shape kinds: ${SHAPES.join(", ")}. Shapes are decorations placed on the same grid and may overlap anything; text blocks must not overlap each other (cards, images and shapes can be overlaid).
 Slide backgrounds for any layout: default|surface|accent|inverse|gradient|aurora|dots|grid|image (image needs backgroundImage). density compact|comfortable|airy tightens or loosens margins and gaps.`;
+}
+
+/**
+ * Fallback for a slide that cannot be laid out as asked: keeps its words and puts them in the closest fixed layout
+ * (stat / timeline / content / section). Returns null when the slide has no text to keep.
+ */
+export function simplifySlide(raw: unknown): Record<string, unknown> | null {
+  const s = repairSlide(raw).slide;
+  const leaves: LeafBlock[] = [];
+  const walk = (bs: unknown) => { for (const b of (Array.isArray(bs) ? bs : []) as Block[]) { if (b?.type === "card") walk((b as Block).blocks); else if (b) leaves.push(b as LeafBlock); } };
+  walk(s.blocks);
+  const str1 = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+  const heading = leaves.find((b) => b.type === "heading");
+  const title = trunc(str1(s.title) ?? str1(heading?.text) ?? str1((s.quote as { text?: string } | undefined)?.text) ?? str1(leaves.find((b) => b.type === "text")?.text), 120);
+  if (!title) return null;
+  const out: Record<string, unknown> = { id: s.id, title };
+  if (str1(s.eyebrow) ?? str1(leaves.find((b) => b.type === "badge")?.text)) out.eyebrow = trunc(str1(s.eyebrow) ?? str1(leaves.find((b) => b.type === "badge")?.text), 60);
+  if (s.background) out.background = s.background;
+  const stats = [...((s.stats as unknown[]) ?? []), ...leaves.filter((b) => b.type === "stat").map((b) => ({ value: b.value, label: b.label ?? "", detail: b.detail }))].filter((x) => (x as { value?: string }).value);
+  const stepItems = leaves.filter((b) => b.type === "steps").flatMap((b) => b.items ?? []);
+  const bullets: { text: string; detail?: string }[] = [
+    ...(((s.bullets as { text: string; detail?: string }[]) ?? [])),
+    ...leaves.filter((b) => b.type === "list").flatMap((b) => b.items ?? []),
+    ...leaves.filter((b) => b.type === "text" && b !== heading && str1(b.text) && b.text !== title).map((b) => ({ text: b.text! })),
+    ...(((s.columns as { title: string; body?: string }[]) ?? []).map((c) => ({ text: c.title, detail: c.body }))),
+  ].filter((b) => str1(b.text));
+  if (stats.length >= 2) { out.layout = "stat"; out.stats = stats.slice(0, 4); return out; }
+  if (stepItems.length >= 3) { out.layout = "timeline"; out.bullets = stepItems.slice(0, 6); return out; }
+  if (bullets.length) { out.layout = "content"; out.bullets = bullets.slice(0, 6); return out; }
+  if (str1(s.body) || str1(s.subtitle)) { out.layout = "content"; out.body = trunc(str1(s.body) ?? str1(s.subtitle), 600); return out; }
+  out.layout = "section";
+  return out;
 }

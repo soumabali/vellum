@@ -141,9 +141,16 @@ export function StudioPage() {
                 <div className="bubble">{m.content}</div>
                 {m.role === "assistant" && (m.meta?.revision || m.meta?.usage) && (
                   <div className="msg-meta">
-                    {m.meta.revision ? <span>rev {m.meta.revision} · {m.meta.ops} change{m.meta.ops === 1 ? "" : "s"}</span> : <span>no changes</span>}
+                    {m.meta.revision ? <span>Saved as revision {m.meta.revision} · {m.meta.ops} change{m.meta.ops === 1 ? "" : "s"}</span> : <span>No changes made</span>}
                     {m.meta.usage?.inputTokens ? <span title="input / cached / output tokens">{m.meta.usage.inputTokens.toLocaleString()} in{m.meta.usage.cachedTokens ? ` (${m.meta.usage.cachedTokens.toLocaleString()} cached)` : ""} · {m.meta.usage.outputTokens.toLocaleString()} out</span> : null}
                   </div>
+                )}
+                {m.role === "assistant" && Array.isArray(m.meta?.repairs) && m.meta.repairs.length > 0 && (
+                  <details className="msg-notes">
+                    <summary>Details ({m.meta.repairs.length})</summary>
+                    <p className="muted small">Small layout adjustments made automatically so the slides fit cleanly.</p>
+                    <ul>{m.meta.repairs.map((r: string, i: number) => <li key={i}>{r}</li>)}</ul>
+                  </details>
                 )}
               </div>
             ))}

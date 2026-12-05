@@ -20,6 +20,19 @@ export interface ContextInput {
 const estTokens = (s: string) => Math.ceil(s.length / 3.6);
 
 /** Which slides get full JSON: the one being viewed + any mentioned by number or id (+ all if asked and small). */
+const WHOLE = /\b(all|every|each|whole|entire|everything|semua(?:nya)?|seluruh(?:nya)?|keseluruhan|throughout)\b/;
+const DECKWORD = /\b(slides?|deck|presentations?|presentasi|halaman|tampilan|design|desain|look|style|layout)\b/;
+const REDO = /\b(regenerate|re-?generate|redesign|re-?design|rebuild|restyle|revamp|remake|redo|rework|refresh|ulang|ganti (?:tampilan|desain))\b/;
+/** "all slides", "whole deck", "semuanya", "regenerate everything"... in English or Indonesian. */
+export function wantsWholeDeck(lower: string) {
+  return /\b(?:whole|entire) deck\b|\bthroughout\b/.test(lower) || (WHOLE.test(lower) && (DECKWORD.test(lower) || REDO.test(lower)));
+}
+/** True when the user wants every slide redesigned/regenerated. */
+export function wantsRedesignAll(text: string) {
+  const lower = text.toLowerCase();
+  return REDO.test(lower) && wantsWholeDeck(lower) && !/\bslides?\s*#?\s*\d/.test(lower);
+}
+
 export function focusSlides(doc: PresentationDocument, activeIds: string[], userText: string) {
   const ids = new Set(activeIds.filter((id) => doc.slides.some((s) => s.id === id)));
   for (const m of userText.matchAll(/\bslides?\s*#?\s*(\d+)(?:\s*(?:-|to|and|&|,)\s*(\d+))?/gi)) {
@@ -28,7 +41,7 @@ export function focusSlides(doc: PresentationDocument, activeIds: string[], user
   }
   for (const s of doc.slides) if (userText.includes(s.id)) ids.add(s.id);
   const lower = userText.toLowerCase();
-  if (/\b(all|every|each)\s+slides?\b|\bwhole deck\b|\bentire deck\b|\bthroughout\b/.test(lower) && JSON.stringify(doc.slides).length < 60_000) doc.slides.forEach((s) => ids.add(s.id));
+  if (wantsWholeDeck(lower) && JSON.stringify(doc.slides).length < 90_000) doc.slides.forEach((s) => ids.add(s.id));
   if (/\b(last|final|closing) slide\b/.test(lower) && doc.slides.length) ids.add(doc.slides[doc.slides.length - 1].id);
   if (/\b(first|title|opening) slide\b/.test(lower) && doc.slides.length) ids.add(doc.slides[0].id);
   return doc.slides.filter((s) => ids.has(s.id));
@@ -52,7 +65,10 @@ export function buildMessages(input: ContextInput): { messages: Msg[]; focusIds:
       focus.length ? `<focus_slides>${JSON.stringify(focus)}</focus_slides>` : "",
       input.files.length ? `<attached_files>${JSON.stringify(input.files.map((f) => ({ id: f.id, name: f.name, type: f.mime, chars: f.charCount })))}</attached_files>` : "",
     ].filter(Boolean).join("\n");
-    const userParts: Part[] = [{ type: "text", text: `${state}\n\n<request>${input.userText}</request>` }];
+    const hint = wantsRedesignAll(input.userText) && doc.slides.length
+      ? `\n<hint>Whole-deck redesign: return one replace_slide for each of the ${doc.slides.length} slides (ids ${doc.slides.map((s) => s.id).join(", ")}), keep all content and facts, change the design noticeably and vary layouts. Keep text within limits.</hint>`
+      : "";
+    const userParts: Part[] = [{ type: "text", text: `${state}\n\n<request>${input.userText}</request>${hint}` }];
     for (const url of input.imageUrls ?? []) userParts.push({ type: "image", url });
     const messages: Msg[] = [{ role: "system", content: input.systemPrefix }];
     if (input.summary) messages.push({ role: "system", content: `<conversation_summary>${input.summary}</conversation_summary>` });

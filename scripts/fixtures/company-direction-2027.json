@@ -1,0 +1,189 @@
+{
+ "schema_version": 2,
+ "title": "Company Direction 2027",
+ "slides": [
+  {
+   "id": "s-title",
+   "layout": "title",
+   "eyebrow": "Company Direction 2027",
+   "title": "Adapt, expand, become more capable",
+   "subtitle": "How we move from headcount to capability, grow beyond core services, and build a resilient business in 2027.",
+   "background": "gradient"
+  },
+  {
+   "id": "s-forces",
+   "layout": "two_column",
+   "eyebrow": "The Triple Punch",
+   "title": "Three forces are pressuring our model",
+   "body": "Three factors are hitting Indonesian software services at the same time, and each one makes the old headcount-based model harder to sustain.",
+   "columns": [
+    {
+     "title": "Indonesian companies are slowing down",
+     "body": "Clients are cutting and delaying IT budgets, which stretches sales cycles and squeezes project sizes across our core industries.",
+     "icon": "trending-down"
+    },
+    {
+     "title": "Software demand is declining",
+     "body": "AI-assisted development lowers the price of routine software, so clients ask for more output for much less money than before.",
+     "icon": "chart"
+    },
+    {
+     "title": "The minimum wage keeps rising",
+     "body": "Salary costs go up every year while billing rates stay flat, so margin per head shrinks unless each person delivers more.",
+     "icon": "wallet"
+    }
+   ]
+  },
+  {
+   "id": "s-capability",
+   "layout": "two_column",
+   "eyebrow": "Business & Organization Transformation",
+   "title": "Shift from headcount to capability",
+   "body": "We stop selling people by the month and start selling outcomes that a small, senior, AI-equipped team can own end to end.",
+   "columns": [
+    {
+     "title": "From headcount",
+     "body": "Billing by time and material, large junior teams, delivery tied to the number of people on a project.",
+     "bullets": [
+      "Time and material contracts",
+      "Large junior-heavy teams",
+      "Output grows only with hiring"
+     ]
+    },
+    {
+     "title": "To capability",
+     "body": "Fixed-outcome engagements, small senior teams with AI tooling, reusable accelerators across clients.",
+     "bullets": [
+      "Outcome-based pricing",
+      "Small senior teams with AI",
+      "Reusable accelerators and playbooks"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "s-fde",
+   "layout": "image_text",
+   "eyebrow": "Developer Transformation",
+   "title": "Build engineers who own outcomes",
+   "body": "Every developer grows into a Forward Deployed Engineer: close to the customer, accountable for the result, comfortable with ambiguity.",
+   "bullets": [
+    {
+     "text": "Sit with the customer and understand the real problem",
+     "detail": "Spend time on site or on calls, map the workflow, and write down what success looks like in the customer's own words."
+    },
+    {
+     "text": "Design and ship the solution end to end",
+     "detail": "From the first prototype to production, including data, integrations, security review and handover documentation."
+    },
+    {
+     "text": "Measure the outcome and keep improving",
+     "detail": "Agree on a metric up front, report it every month, and keep iterating after go-live instead of closing the ticket."
+    },
+    {
+     "text": "Use AI as a daily tool, not a side project",
+     "detail": "Coding agents, evaluation harnesses and internal prompts are part of the standard toolkit for every engineer."
+    },
+    {
+     "text": "Share what you learn with the whole team",
+     "detail": "Write short post-mortems and playbooks so the next project starts further ahead than the last one."
+    }
+   ],
+   "media": {
+    "icon": "rocket",
+    "alt": "Forward Deployed Engineer"
+   }
+  },
+  {
+   "id": "s-office",
+   "layout": "comparison",
+   "eyebrow": "Working Policy",
+   "title": "2027 moves toward office-based work",
+   "comparison": {
+    "left": {
+     "title": "Work from home (until 2026)",
+     "points": [
+      "Flexible, but slower knowledge sharing",
+      "Harder to mentor juniors",
+      "Collaboration depends on calendars"
+     ],
+     "tone": "neutral"
+    },
+    "right": {
+     "title": "Office-based (2027)",
+     "points": [
+      "Faster decisions and feedback",
+      "Stronger mentoring and culture",
+      "No WFH arrangements by default"
+     ],
+     "tone": "positive"
+    },
+    "verdict": "From 2027 we work from the office. Exceptions are rare, approved by management, and tied to specific circumstances such as illness or travel for clients, rather than being a standing right for any role or team in the company."
+   }
+  },
+  {
+   "id": "s-expansion",
+   "layout": "two_column",
+   "eyebrow": "Business Expansion",
+   "title": "Explore growth beyond core services",
+   "columns": [
+    {
+     "title": "Cybersecurity",
+     "body": "Security assessments, penetration testing and managed monitoring for the mid-size Indonesian companies we already serve and trust us.",
+     "icon": "shield"
+    },
+    {
+     "title": "Geospatial · GEO",
+     "body": "Location intelligence, mapping and spatial analytics for logistics, plantation, mining and government clients that need better decisions.",
+     "icon": "map"
+    },
+    {
+     "title": "Emdash",
+     "body": "Our own product line: packaged AI workflows that turn our delivery playbooks into software customers can subscribe to every month.",
+     "icon": "sparkles"
+    }
+   ]
+  },
+  {
+   "id": "s-expect",
+   "layout": "content",
+   "eyebrow": "What We Expect From Everyone in 2027",
+   "title": "Everyone helps the company grow",
+   "bullets": [
+    {
+     "text": "Own the outcome, not only the task",
+     "detail": "Ask what result the customer needs and take responsibility for getting there."
+    },
+    {
+     "text": "Learn AI tools and use them every day",
+     "detail": "Make them part of how you code, write, analyse and review."
+    },
+    {
+     "text": "Be in the office and show up for the team",
+     "detail": "Be present, share context, and help colleagues around you."
+    },
+    {
+     "text": "Bring new business ideas",
+     "detail": "Tell us about customer problems we could solve, and introduce us."
+    },
+    {
+     "text": "Protect margin and cost",
+     "detail": "Spend as if the money were yours and flag waste early."
+    },
+    {
+     "text": "Keep learning and teach others",
+     "detail": "Share what you pick up in short sessions and written notes."
+    }
+   ]
+  },
+  {
+   "id": "s-closing",
+   "layout": "closing",
+   "title": "Solve real problems. Build a resilient business.",
+   "subtitle": "Thank you. Let's make 2027 the year we become more capable.",
+   "cta": {
+    "text": "Questions and discussion"
+   }
+  }
+ ]
+}

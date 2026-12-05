@@ -126,10 +126,22 @@ surface, soft, c1..c6), `enter` (entrance from the motion preset; `auto` follows
 (stagger). The model never writes HTML/CSS: blocks are data, the renderer owns the markup, every colour/size comes
 from the design tokens, and all text is escaped.
 
-Validation (`patch.ts` -> `repairSlide` -> strict zod -> `fitBlocks`): harmless slips are repaired (layout/field
-aliases, nulls, off-grid placement is clamped, size shrunk when text clearly overflows its cells) and reported as
-`repairs`; anything else is rejected with the path and the allowed values, and the model gets one to three retry
-rounds with that message. Text blocks may not overlap each other; cards, images and shapes may be layered.
+Validation is repair-first (`patch.ts`: `repairSlide` -> structure check -> `repairGeometry` in `freeform.ts`).
+Layout geometry is never a reason to reject a slide: missing placement is filled in, off-grid blocks are clamped,
+overlapping text blocks are resized or moved (cards, images and shapes may still be layered), and text that does not
+fit its cells gets free grid space first, then a smaller type size (m -> s -> xs), tighter card padding, and only
+as a last resort shortened text. Unknown layout names map to the closest layout, invalid enum values / variants /
+unused fields are dropped, over-long strings are truncated at the schema limit. Every change is listed in `repairs`.
+Only truly invalid structure (an unknown block type, a response that is not JSON) is an error.
+
+Patches are applied op by op (`applyPatch(..., {lenient: true})`): valid ops land, a failing slide gets targeted
+feedback (a compact retry conversation with only that slide's error, up to 3 retries), and a slide that still fails
+falls back to a simpler fixed layout with the same words (or keeps the previous slide). One stubborn slide never
+fails a whole-deck regenerate. "Regenerate everything / redesign all / semuanya" is recognised (English and
+Indonesian) and the model is told to `replace_slide` every slide with a fresh, varied design.
+
+The chat message is a short server-composed sentence ("Redesigned 8 slides.") unless the model's own reply is clean;
+technical notes live in a collapsible "Details" under the message.
 Manual JSON edits (`PUT /document`) use the same pipeline.
 
 ### Renderer (`src/shared/render/`)

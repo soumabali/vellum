@@ -120,7 +120,7 @@ presentations.post("/:id/chat", async (c) => {
       catch (e) { console.error("summarize failed", (e as Error).message); }
       finally { await bg.client.end({ timeout: 5 }).catch(() => {}); }
     })());
-    return c.json({ reply: r.reply, changed: r.changed, revision: r.revision, opCount: r.ops.length, usage: r.usage, focusIds: r.focusIds, estimatedTokens: r.estimatedTokens, repairs: r.repairs, ...(await full(c, p.id)) });
+    return c.json({ reply: r.reply, changed: r.changed, revision: r.revision, opCount: r.ops.length, usage: r.usage, focusIds: r.focusIds, estimatedTokens: r.estimatedTokens, repairs: r.repairs, retries: r.retries, fallbacks: r.fallbacks, ...(await full(c, p.id)) });
   } catch (e) {
     if (e instanceof AiNotConfigured) return c.json({ error: e.message, code: "ai_not_configured" }, 400);
     if (e instanceof AiError) return c.json({ error: e.message, ...(await full(c, p.id)) }, e.status as 422);

@@ -106,13 +106,13 @@ r = await call(`/api/presentations/${pid}/document`, { method: "PUT", body: { do
 check("PUT clamps a block that runs off the grid", r.status === 200 && (() => { const b = slidesOf(r).find((s) => s.id === "s-ff-hero").blocks[2]; return b.col + b.w - 1 <= 12; })());
 const stray = structuredClone(goodDoc); stray.slides.find((s) => s.id === "s-ff-hero").blocks[3].value = "9";
 r = await call(`/api/presentations/${pid}/document`, { method: "PUT", body: { document: stray } });
-check("PUT rejects a field the block type does not use", r.status === 400 && /not used by "text"/.test(r.json.error), r.json.error?.slice(0, 160));
+check("PUT strips a field the block type does not use instead of rejecting", r.status === 200 && !("value" in slidesOf(r).find((s) => s.id === "s-ff-hero").blocks[3]));
 const overlap = structuredClone(goodDoc); overlap.slides.find((s) => s.id === "s-ff-hero").blocks.push({ type: "text", text: "On top", col: 1, row: 3, w: 4, h: 1 });
 r = await call(`/api/presentations/${pid}/document`, { method: "PUT", body: { document: overlap } });
-check("PUT rejects overlapping text blocks", r.status === 400 && /overlaps/.test(r.json.error), r.json.error?.slice(0, 160));
+check("PUT resolves overlapping text blocks instead of rejecting", r.status === 200 && (() => { const bs = slidesOf(r).find((s) => s.id === "s-ff-hero").blocks; const hit = (a, b) => a.col <= b.col + b.w - 1 && b.col <= a.col + a.w - 1 && a.row <= b.row + b.h - 1 && b.row <= a.row + a.h - 1; const tx = bs.filter((b) => !["card", "image", "shape", "divider", "spacer"].includes(b.type)); return tx.every((a, i) => tx.every((b, j) => i >= j || !hit(a, b))); })());
 const badLayout = structuredClone(goodDoc); badLayout.slides[0].layout = "carousel";
 r = await call(`/api/presentations/${pid}/document`, { method: "PUT", body: { document: badLayout } });
-check("PUT rejects unknown layout and lists layouts", r.status === 400 && /freeform/.test(r.json.error) && /timeline/.test(r.json.error), r.json.error?.slice(0, 120));
+check("PUT maps an unknown layout name to the closest layout", r.status === 200 && slidesOf(r)[0].layout === "content");
 const v1 = structuredClone(goodDoc); v1.schema_version = 1; v1.slides = v1.slides.filter((s) => s.layout !== "freeform");
 r = await call(`/api/presentations/${pid}/document`, { method: "PUT", body: { document: v1 } });
 check("schema v1 documents are accepted and migrated to v2", r.status === 200 && r.json.presentation.document.schema_version === 2);
@@ -125,10 +125,55 @@ r = await call(`/api/presentations/${pid}/document`, { method: "PUT", body: { do
 check("variants/background/density accepted on fixed layouts", r.status === 200);
 const badVariant = structuredClone(goodDoc); badVariant.slides.find((s) => s.layout === "timeline").variant = "spiral";
 r = await call(`/api/presentations/${pid}/document`, { method: "PUT", body: { document: badVariant } });
-check("PUT rejects a variant the layout does not have", r.status === 400 && /horizontal, vertical/.test(r.json.error), r.json.error?.slice(0, 140));
+check("PUT ignores a variant the layout does not have", r.status === 200 && slidesOf(r).find((s) => s.layout === "timeline").variant === undefined);
 await call(`/api/presentations/${pid}/document`, { method: "PUT", body: { document: variant } });
 const prevHtml = await (await call(`/api/presentations/${pid}/preview`, { raw: true })).text();
 check("studio preview renders freeform blocks", prevHtml.includes('class="ff"') && prevHtml.includes("fb-card") && prevHtml.includes("fb-stat"));
+
+// Whole-deck regenerate (production bug: overlapping heading/steps, cards too small, unsupported layout, one hopeless slide).
+{
+  const fixture = JSON.parse((await import("node:fs")).readFileSync(new URL("./fixtures/company-direction-2027.json", import.meta.url), "utf8"));
+  const mk = async (title) => {
+    const q = await call("/api/presentations", { body: { title, designSystemId: dsId } });
+    const id = q.json.presentation.id;
+    const put = await call(`/api/presentations/${id}/document`, { method: "PUT", body: { document: fixture } });
+    return { id, put };
+  };
+  const { id: rid, put } = await mk("Company Direction 2027");
+  check("fixture deck (8 slides, long Indonesian/English copy) is accepted", put.status === 200 && slidesOf(put).length === 8, `status=${put.status} ${put.json.error ?? ""}`);
+  const before = slidesOf(put).map((s) => s.layout).join(",");
+  const reg = await call(`/api/presentations/${rid}/chat`, { body: { text: "coba regenerate ulang semuanya, aku kurang suka dengan tampilannya", activeSlideIds: ["s-title"] } });
+  const after = slidesOf(reg);
+  check("regenerate-all applies (no 'could not produce a valid change')", reg.status === 200 && reg.json.changed === true && after.length === 8, `status=${reg.status} ${reg.json.error ?? ""}`);
+  check("all 8 slides were replaced with a new design", reg.json.opCount === 8 && after.filter((s) => s.layout === "freeform").length >= 5 && after.map((s) => s.layout).join(",") !== before, after.map((s) => s.layout).join(","));
+  check("content survived: titles and long copy are kept", after.find((s) => s.id === "s-expansion").blocks.some((b) => b.type === "card" && JSON.stringify(b).includes("Geospatial")) && after.find((s) => s.id === "s-fde").blocks.some((b) => b.type === "heading" && /own outcomes/.test(b.text)));
+  const fde = after.find((s) => s.id === "s-fde").blocks;
+  const hd = fde.find((b) => b.type === "heading"), st = fde.find((b) => b.type === "steps");
+  check("heading/steps overlap was resolved", hd.col + hd.w - 1 < st.col || hd.row + hd.h - 1 < st.row, JSON.stringify([hd, st].map((b) => [b.col, b.row, b.w, b.h])));
+  check("unsupported layout name was mapped to two_column", after.find((s) => s.id === "s-forces").layout === "two_column");
+  check("chat reply is a friendly sentence, not the model's technical note", reg.json.reply === "Redesigned 8 slides." && !/Corrected|unsupported|`/.test(reg.json.reply), reg.json.reply);
+  check("technical repair notes are returned separately (collapsible in the UI)", Array.isArray(reg.json.repairs) && reg.json.repairs.length >= 3 && reg.json.retries === 0, JSON.stringify(reg.json.retries));
+  const msgs = reg.json.messages ?? [];
+  check("stored assistant message holds the friendly text and repair details", msgs.filter((m) => m.role === "assistant").at(-1)?.content === "Redesigned 8 slides." && (msgs.at(-1)?.meta?.repairs ?? []).length >= 3);
+  const prev = await (await call(`/api/presentations/${rid}/preview`, { raw: true })).text();
+  check("regenerated deck renders", prev.includes('class="ff"') && prev.includes("Geospatial"));
+
+  // One slide stays hopeless after retries: everything else applies, that slide falls back to a simpler layout.
+  const h = await mk("Company Direction 2027 (hopeless)");
+  const hr = await call(`/api/presentations/${h.id}/chat`, { body: { text: "coba regenerate ulang semuanya, hopeless case", activeSlideIds: [] } });
+  const hs = slidesOf(hr);
+  check("one hopeless slide does not fail the whole regenerate", hr.status === 200 && hr.json.changed === true && hs.filter((s) => s.layout === "freeform").length >= 4, `status=${hr.status} ${hr.json.error ?? ""}`);
+  check("hopeless slide fell back to a fixed layout with its words kept", (() => { const c = hs.find((s) => s.id === "s-closing"); return c && c.layout !== "freeform" && /resilient business/.test(c.title); })(), JSON.stringify(hs.find((s) => s.id === "s-closing")));
+  check("retries were attempted and the reply mentions the simpler layout", hr.json.retries === 3 && /simpler layout/.test(hr.json.reply) && hr.json.fallbacks?.includes("simplified"), `${hr.json.retries} ${hr.json.reply}`);
+
+  // One slide fails the first time; the targeted retry fixes only that slide.
+  const t2 = await mk("Company Direction 2027 (retry)");
+  const rr = await call(`/api/presentations/${t2.id}/chat`, { body: { text: "coba regenerate ulang semuanya, retry case", activeSlideIds: [] } });
+  const rs = slidesOf(rr);
+  check("targeted retry fixes only the failing slide", rr.status === 200 && rr.json.retries === 1 && rs.find((s) => s.id === "s-closing")?.layout === "closing" && rs.filter((s) => s.layout === "freeform").length >= 4, `retries=${rr.json.retries} ${rr.json.reply}`);
+  check("retry used a compact context (fewer input tokens than a full resend)", rr.json.usage.inputTokens < reg.json.usage.inputTokens * 2.2, `${rr.json.usage.inputTokens} vs ${reg.json.usage.inputTokens}`);
+  check("no duplicate slides after retry", new Set(rs.map((s) => s.id)).size === rs.length && rs.length === 8);
+}
 
 // Save checkpoint
 const revBeforeSave = (await call(`/api/presentations/${pid}`)).json.revisions.current;

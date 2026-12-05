@@ -2,6 +2,7 @@
 // Supports POST /v1/chat/completions and /v1/responses, function calling (read_file) and JSON patches.
 // Run: npm run mock:openai   then in Settings use base URL http://127.0.0.1:8788/v1, model "mock-luna", token "sk-test-local".
 // It logs per-request sizes and whether the system prefix was byte-identical to the previous call (cacheable).
+import { readFileSync } from "node:fs";
 import http from "node:http";
 import crypto from "node:crypto";
 
@@ -53,9 +54,52 @@ const BENTO = { id: "s-ff-bento", layout: "freeform", blocks: [
 ] };
 // Invalid on purpose: unknown block type, field not used by the block, and a block that runs off the grid.
 const BROKEN = { id: "s-ff-broken", layout: "freeform", blocks: [
-  { type: "gallery", col: 1, row: 1, w: 4, h: 2 },
+  { type: "hologram", col: 1, row: 1, w: 4, h: 2 },
   { type: "heading", text: "Broken", col: 10, row: 1, w: 6, h: 1, value: "3" },
 ] };
+
+
+// Whole-deck redesign, shaped like the failures seen in production with a real model (see scripts/fixtures/company-direction-2027.json):
+// a heading overlapping a steps block, cards too small for their text, an unsupported layout name, off-spec fields, over-long text.
+function redesign(focus, request, retryOf) {
+  const by = (id) => focus.find((s) => s.id === id) ?? {};
+  const txt = (s) => s.title ?? "";
+  const hopeless = { id: "s-closing", layout: "freeform", title: "Solve real problems. Build a resilient business.", subtitle: "Thank you. Let's make 2027 the year we become more capable.", blocks: [{ type: "gallery", col: 1, row: 1, w: 12, h: 8 }] };
+  const closing = { id: "s-closing", layout: "closing", title: "Solve real problems. Build a resilient business.", subtitle: "Thank you. Let's make 2027 the year we become more capable.", cta: { text: "Questions and discussion" }, background: "inverse", align: "center" };
+  if (retryOf) return { reply: "Fixed the closing slide.", ops: [{ op: "replace_slide", id: "s-closing", slide: closing }] };
+  const slides = [
+    { id: "s-title", layout: "freeform", background: "gradient", blocks: [
+      { type: "badge", text: "Company Direction 2027", col: 1, row: 1, w: 4, h: 1 },
+      { type: "heading", text: txt(by("s-title")), size: "4xl", col: 1, row: 2, w: 9, h: 3 },
+      { type: "text", text: by("s-title").subtitle, size: "l", col: 1, row: 5, w: 7, h: 2 },
+      { type: "shape", shape: "blob", tone: "accent", opacity: 0.25, layer: "back", col: 9, row: 4, w: 5, h: 5 },
+    ] },
+    { id: "s-forces", layout: "three_pillars", eyebrow: "The Triple Punch", title: txt(by("s-forces")), columns: by("s-forces").columns },
+    { id: "s-capability", layout: "freeform", background: "surface", blocks: [
+      { type: "heading", text: txt(by("s-capability")), size: "3xl", col: 1, row: 1, w: 12, h: 2 },
+      { type: "card", variant: "bogus", padding: 3, tone: "mauve", enter: "zoom-in", col: 1, row: 3, w: 5, h: 4, blocks: [{ type: "heading", text: "From headcount", size: "l" }, { type: "list", items: by("s-capability").columns?.[0]?.bullets?.map((b) => ({ text: b })) ?? [{ text: "x" }], size: "m" }] },
+      { type: "card", tone: "accent", variant: "solid", col: 6, row: 3, w: 7, h: 4, blocks: [{ type: "heading", text: "To capability", size: "l" }, { type: "list", items: by("s-capability").columns?.[1]?.bullets?.map((b) => ({ text: b })) ?? [{ text: "y" }], size: "m" }] },
+    ] },
+    { id: "s-fde", layout: "freeform", blocks: [
+      { type: "badge", text: "Developer Transformation", col: 1, row: 1, w: 4, h: 1 },
+      { type: "heading", text: txt(by("s-fde")), size: "3xl", col: 1, row: 2, w: 9, h: 2 },
+      { type: "steps", items: by("s-fde").bullets, col: 8, row: 2, w: 5, h: 6 },
+      { type: "text", text: by("s-fde").body, size: "l", col: 1, row: 4, w: 6, h: 3 },
+    ] },
+    { id: "s-office", layout: "comparison", variant: "split", title: txt(by("s-office")), comparison: by("s-office").comparison },
+    { id: "s-expansion", layout: "freeform", blocks: [
+      { type: "heading", text: txt(by("s-expansion")), size: "3xl", col: 1, row: 1, w: 12, h: 2 },
+      ...(by("s-expansion").columns ?? []).map((c, i) => ({ type: "card", col: 1 + i * 4, row: 3, w: 4, h: 2, blocks: [{ type: "heading", text: c.title, size: "l" }, { type: "text", text: c.body, size: "m" }] })),
+    ] },
+    { id: "s-expect", layout: "freeform", background: "inverse", blocks: [
+      { type: "heading", text: txt(by("s-expect")), size: "3xl", col: 1, row: 1, w: 12, h: 2 },
+      { type: "list", items: by("s-expect").bullets, size: "m", col: 1, row: 3, w: 6, h: 2 },
+      { type: "stat", value: "6", label: "habits for 2027", size: "4xl", col: 8, row: 3, w: 4, h: 3 },
+    ] },
+    /hopeless|retry/i.test(request) ? hopeless : closing,
+  ];
+  return { reply: "Corrected unsupported layout to `two_column`.", ops: slides.map((slide) => ({ op: "replace_slide", id: slide.id, slide })) };
+}
 
 function plan(body) {
   const msgs = body.messages ?? body.input ?? [];
@@ -77,7 +121,15 @@ function plan(body) {
     return { tool: { name: "read_file", arguments: JSON.stringify({ file_id: f.id, offset: 0, length: 4000 }) } };
   }
   if (empty) return { json: { reply: "I drafted an 8-slide seed pitch: problem, traction stats, revenue chart, model, use of funds, roadmap and a closing ask. Figures come from your brief.", ops: deck("Kopi Kintamani: Seed Pitch") } };
-  const failedBefore = /could not be applied/.test(textOf([...msgs].reverse().find((m) => m.role === "user") ?? {}));
+  const focusAll = JSON.parse((userText.match(/<focus_slides>(.*?)<\/focus_slides>/) ?? [, "[]"])[1]);
+  const retryMsg = [...msgs].reverse().find((m) => m.role === "user" && /Everything else in your answer was applied/.test(textOf(m)));
+  if (/regenerate ulang semuanya/i.test(request)) {
+    if (retryMsg && /hopeless/i.test(request)) return { json: { reply: "Fixed.", ops: [{ op: "replace_slide", id: "s-closing", slide: { id: "s-closing", layout: "freeform", title: "Solve real problems. Build a resilient business.", subtitle: "Thank you.", blocks: [{ type: "gallery", col: 1, row: 1, w: 12, h: 8 }] } }] } };
+    if (retryMsg) return { json: redesign([], request, true) };
+    const focusDeck = focusAll.length ? focusAll : JSON.parse(readFileSync(new URL("./fixtures/company-direction-2027.json", import.meta.url), "utf8")).slides;
+    return { json: redesign(focusDeck, request, false) };
+  }
+  const failedBefore = /could not be applied|Everything else in your answer was applied/.test(textOf([...msgs].reverse().find((m) => m.role === "user") ?? {}));
   if (/invalid block/i.test(request)) {
     return failedBefore
       ? { json: { reply: "Fixed: used a supported block and kept it on the grid.", ops: [{ op: "add_slide", after: null, slide: { ...BENTO, id: "s-ff-fixed" } }] } }

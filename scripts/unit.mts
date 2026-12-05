@@ -2,7 +2,10 @@
 //   npm run test:unit
 import fs from "node:fs";
 import { LAYOUT_EXAMPLES, FREEFORM_EXAMPLES } from "../src/shared/examples";
-import { buildValidSlide, parseModelResponse, applyPatch, PatchError } from "../src/shared/patch";
+import { buildValidSlide, parseModelResponse, applyPatch, applyFallbacks, PatchError } from "../src/shared/patch";
+import { gridMetrics, estimateHeight } from "../src/shared/freeform";
+import { composeReply } from "../src/worker/ai/summary";
+import { wantsRedesignAll } from "../src/worker/ai/context";
 import { DocumentSchema, LAYOUT_IDS, migrateDocument, emptyDocument } from "../src/shared/document";
 import { DESIGN_PRESETS, normalizeTokens } from "../src/shared/tokens";
 import { buildSystemPrefix } from "../src/worker/ai/prompt";
@@ -32,24 +35,86 @@ for (const preset of DESIGN_PRESETS) {
 const t0 = normalizeTokens(DESIGN_PRESETS[0].tokens);
 const base = { id: "a", layout: "freeform" };
 const h = (extra: object) => ({ type: "heading", text: "Hi", col: 1, row: 1, w: 6, h: 1, ...extra });
-check("rejects unknown block type with allowed list", throwsWith(() => buildValidSlide({ ...base, blocks: [h({ type: "carousel" })] }, "s", t0), /Allowed: heading, text/));
-check("rejects missing placement", throwsWith(() => buildValidSlide({ ...base, blocks: [{ type: "heading", text: "x" }] }, "s", t0), /need col, row, w and h/));
-check("rejects block with no required field", throwsWith(() => buildValidSlide({ ...base, blocks: [{ type: "stat", label: "x", col: 1, row: 1, w: 3, h: 2 }] }, "s", t0), /require "value"/));
-check("rejects bad enum (tone) listing values", throwsWith(() => buildValidSlide({ ...base, blocks: [h({ tone: "neon" })] }, "s", t0), /Allowed: default, muted, accent/));
+const bv = (blocks: unknown[], n: string[] = [], extra: object = {}) => buildValidSlide({ ...base, ...extra, blocks }, "s", t0, n);
+check("rejects unknown block type with allowed list", throwsWith(() => bv([h({ type: "carousel" })]), /Allowed: heading, text/));
+check("missing placement is filled in automatically", (() => { const n: string[] = []; const s = bv([{ type: "heading", text: "x" }, { type: "text", text: "y" }], n); const [a, c] = s.blocks!; return a.col === 1 && !!a.w && !!a.h && c.row! > a.row! + a.h! - 1 && n.some((x) => /placed automatically/.test(x)); })());
+check("block with no required field is dropped (note), other blocks stay", (() => { const n: string[] = []; const s = bv([{ type: "stat", label: "x", col: 1, row: 1, w: 3, h: 2 }, h({ row: 3 })], n); return s.blocks!.length === 1 && n.some((x) => /without "value"/.test(x)); })());
+check("invalid enum (tone) is ignored with a note", (() => { const n: string[] = []; const s = bv([h({ tone: "neon" })], n); return s.blocks![0].tone === undefined && n.some((x) => /tone "neon"/.test(x)); })());
 check("blocks on a fixed layout switch the slide to freeform (repair note)", (() => { const n: string[] = []; const s = buildValidSlide({ id: "a", layout: "content", title: "x", blocks: [h({})] }, "s", t0, n); return s.layout === "freeform" && n.some((x) => /freeform/.test(x)); })());
-check("rejects nested card inside a card", throwsWith(() => buildValidSlide({ ...base, blocks: [{ type: "card", col: 1, row: 1, w: 4, h: 3, blocks: [{ type: "card", blocks: [] }] }] }, "s", t0), /./));
-check("rejects html-looking extra field", throwsWith(() => buildValidSlide({ ...base, blocks: [h({ html: "<b>x</b>" })] }, "s", t0), /unknown field|not used/));
-check("rejects unknown layout with allowed list", throwsWith(() => buildValidSlide({ id: "a", layout: "carousel" }, "s", t0), /Allowed: title, section/));
-check("rejects a freeform slide without blocks", throwsWith(() => buildValidSlide({ id: "a", layout: "freeform" }, "s", t0), /at least one block/));
-check("rejects image background without image", throwsWith(() => buildValidSlide({ id: "a", layout: "title", background: "image" }, "s", t0), /backgroundImage/));
+check("nested card is flattened into its parent", (() => { const s = bv([{ type: "card", col: 1, row: 1, w: 4, h: 3, blocks: [{ type: "card", blocks: [{ type: "text", text: "inner" }] }] }]); return s.blocks![0].blocks!.length === 1 && s.blocks![0].blocks![0].type === "text"; })());
+check("unknown/html extra field is stripped, never rendered", (() => { const s = bv([h({ html: "<b>x</b>" })]); return !("html" in s.blocks![0]); })());
+check("unknown layout name maps to the closest layout", (() => { const n: string[] = []; const s = buildValidSlide({ id: "a", layout: "three_pillars", title: "x" }, "s", t0, n); return s.layout === "two_column" && n.some((x) => /three_pillars/.test(x)); })() && buildValidSlide({ id: "a", layout: "carousel", title: "x" }, "s", t0).layout === "content");
+check("freeform slide without blocks becomes a content slide", buildValidSlide({ id: "a", layout: "freeform", title: "Hello" }, "s", t0).layout === "content");
+check("image background without image is ignored", buildValidSlide({ id: "a", layout: "title", background: "image" }, "s", t0).background === undefined);
+check("variant a layout does not have is ignored", buildValidSlide({ id: "a", layout: "timeline", variant: "spiral", bullets: [{ text: "a" }] }, "s", t0).variant === undefined);
+check("over-long strings and lists are truncated, not rejected", (() => { const n: string[] = []; const s = buildValidSlide({ id: "a", layout: "content", title: "t".repeat(400), body: "word ".repeat(400), bullets: Array.from({ length: 12 }, (_, i) => ({ text: "b" + i })) }, "s", t0, n); return s.title!.length <= 200 && s.body!.length <= 900 && s.bullets!.length === 8 && n.length >= 3; })());
+
+// --- geometry: overlaps and overflow are repaired ---------------------------------------------
+{
+  const n: string[] = [];
+  const s = bv([
+    { type: "heading", text: "Build engineers who own outcomes", size: "3xl", col: 1, row: 2, w: 9, h: 2 },
+    { type: "steps", items: [1, 2, 3, 4].map((i) => ({ text: `Step ${i}`, detail: "short detail" })), col: 8, row: 2, w: 5, h: 6 },
+  ], n);
+  const [a, c] = s.blocks!;
+  check("overlap: heading (cols 1-9) vs steps (cols 8-12) is resolved without rejecting", a.col! + a.w! - 1 < c.col! && n.some((x) => /overlap resolved/.test(x)), JSON.stringify([a, c].map((b) => [b.col, b.w])));
+  const s2 = bv([h({ w: 6, h: 2 }), { type: "text", text: "same spot", col: 1, row: 1, w: 6, h: 2 }]);
+  const [x, y] = s2.blocks!;
+  check("overlap: identical areas are separated (moved/stacked)", !(x.col! <= y.col! + y.w! - 1 && y.col! <= x.col! + x.w! - 1 && x.row! <= y.row! + y.h! - 1 && y.row! <= x.row! + x.h! - 1));
+  const s3 = bv([{ type: "card", tone: "accent", col: 1, row: 1, w: 8, h: 4, blocks: [{ type: "text", text: "inside" }] }, { type: "shape", shape: "blob", col: 5, row: 1, w: 6, h: 6, layer: "back" }, { type: "image", asset: "x", col: 6, row: 2, w: 4, h: 3 }]);
+  check("overlap: cards, shapes and images may still be layered", s3.blocks!.length === 3 && s3.blocks![0].col === 1 && s3.blocks![0].w === 8);
+}
+{
+  const long = "Security assessments, penetration testing and managed monitoring for the mid-size Indonesian companies we already serve and trust us.";
+  const n: string[] = [];
+  const cards = [0, 1, 2].map((i) => ({ type: "card", col: 1 + i * 4, row: 3, w: 4, h: 2, blocks: [{ type: "heading", text: ["Cybersecurity", "Geospatial · GEO", "Emdash"][i], size: "l" }, { type: "text", text: long, size: "m" }] }));
+  const s = bv([{ type: "heading", text: "Explore growth beyond core services", size: "3xl", col: 1, row: 1, w: 12, h: 2 }, ...cards], n);
+  const g = gridMetrics(t0);
+  const fits = s.blocks!.slice(1).every((b) => estimateHeight(b, b.w! * g.colW + (b.w! - 1) * g.gap, t0) <= (b.h! * g.rowH + (b.h! - 1) * g.gap) * 1.05);
+  check("fit: three 4x2 cards with long text are made to fit (size/grow/shorten)", fits && s.blocks!.slice(1).every((b) => b.h! >= 2), n.filter((x) => /fit/.test(x)).join(" | "));
+  check("fit: text keeps its words when steps down or growing are enough", s.blocks![1].blocks![1].text === long || n.some((x) => /size|grown/.test(x)));
+}
+{
+  const n: string[] = [];
+  const s = bv([h({ text: "A very long headline that certainly cannot fit into one narrow cell at this size", size: "4xl", w: 4 })], n);
+  check("fit: impossible headline is shrunk/shortened with a note, not rejected", s.blocks!.length === 1 && n.some((x) => /adjusted to fit/.test(x)));
+  const s2 = bv([h({ text: "x ".repeat(300), size: "3xl", w: 2, h: 1 })], n);
+  { const b = s2.blocks![0]; const g = gridMetrics(t0); check("fit: hopeless text grows into free space and steps down instead of overflowing", b.h! > 1 && b.size !== "3xl" && estimateHeight(b, b.w! * g.colW + (b.w! - 1) * g.gap, t0) <= (b.h! * g.rowH + (b.h! - 1) * g.gap) * 1.05); }
+}
+
+// --- lenient patch: one bad slide never fails the whole change --------------------------------
+{
+  const mkDoc = (ids: string[]) => ({ schema_version: 2 as const, title: "d", slides: ids.map((id) => ({ id, layout: "content", title: "Old " + id, bullets: [{ text: "a" }] })) });
+  const d0 = DocumentSchema.parse(mkDoc(["a", "b", "c"]));
+  const ops = [
+    { op: "replace_slide", id: "a", slide: { id: "a", layout: "section", title: "New A" } },
+    { op: "replace_slide", id: "b", slide: { id: "b", layout: "freeform", title: "New B", subtitle: "kept words", blocks: [{ type: "gallery" }] } },
+    { op: "replace_slide", id: "zzz", slide: { id: "zzz", layout: "section", title: "Nope" } },
+    { op: "set_title", title: "Renamed" },
+  ] as any[];
+  check("strict applyPatch still throws on the first bad op", throwsWith(() => applyPatch(d0, t0, ops), /./));
+  const res = applyPatch(d0, t0, ops, { lenient: true });
+  check("lenient: valid ops apply, bad ops are reported", res.document.slides[0].title === "New A" && res.document.title === "Renamed" && res.failures.length === 2 && res.applied.length === 2, JSON.stringify(res.failures.map((f) => f.target)));
+  const fb = applyFallbacks(res.document, t0, res.failures);
+  const sb = fb.document.slides.find((s) => s.id === "b")!;
+  check("fallback: failing replace keeps its words in a simpler fixed layout", sb.layout !== "freeform" && sb.title === "New B" && fb.fallbacks.some((f) => f.how === "simplified"), JSON.stringify(sb));
+  check("fallback: replace of an unknown slide id is skipped, not fatal", fb.fallbacks.some((f) => f.target === "zzz" && f.how !== "simplified"));
+  const pm = parseModelResponse({ reply: "x", ops: [{ op: "replace_slide", id: "a", slide: { id: "a", layout: "section", title: "ok" } }, { op: "teleport" }, { op: "remove_slide" }] });
+  check("parseModelResponse: unreadable ops are rejected one by one, the rest survive", pm.response.ops.length === 1 && pm.rejected.length === 2);
+}
+check("composeReply: technical model replies never reach the user", (() => {
+  const ops = Array.from({ length: 8 }, (_, i) => ({ op: "replace_slide", id: "s" + i, slide: { id: "s" + i, layout: "section" } })) as any[];
+  return composeReply({ modelReply: "Corrected unsupported layout to `two_column`.", applied: ops, slideCount: 8, retries: 1, fallbacks: [] }) === "Redesigned 8 slides.";
+})());
+check("composeReply: clean short replies are kept; op names become sentences", composeReply({ modelReply: "Made the hero bolder.", applied: [{ op: "update_slide", id: "a", set: {} }], slideCount: 8, retries: 0, fallbacks: [] }) === "Made the hero bolder." && composeReply({ modelReply: "Done: set_tokens.", applied: [{ op: "set_tokens", set: {} }], slideCount: 8, retries: 0, fallbacks: [] }) === "Updated the colors, fonts or spacing.");
+check("composeReply: fallbacks are mentioned in plain words", /simpler layout/.test(composeReply({ modelReply: "", applied: [{ op: "set_title", title: "x" }], slideCount: 3, retries: 2, fallbacks: [{ target: "a", how: "simplified", message: "m" }] })));
+check("whole-deck intent: Indonesian/English regenerate phrases", wantsRedesignAll("coba regenerate ulang semuanya, aku kurang suka dengan tampilannya") && wantsRedesignAll("Redesign the whole deck") && wantsRedesignAll("restyle all slides") && !wantsRedesignAll("Make slide 3 bolder") && !wantsRedesignAll("regenerate slide 2") );
 
 const notes: string[] = [];
 const fixed = buildValidSlide({ id: "a", layout: "Bento", blocks: [h({ type: "title", text: "Hi", w: 20, size: "huge", tone: "Accent", col: 8 })] }, "s", t0, notes);
 check("repair: alias layout/type/size/tone and clamp placement", fixed.layout === "freeform" && fixed.blocks![0].type === "heading" && fixed.blocks![0].tone === "accent" && fixed.blocks![0].col! + fixed.blocks![0].w! - 1 <= 12, notes.join("; "));
 const mid = buildValidSlide({ ...base, blocks: [h({ text: "A fairly long headline that needs more than one line here", size: "4xl", w: 6, h: 2 })] }, "s", t0, []);
-check("fit: oversized heading is shrunk to fit", mid.blocks![0].size !== "4xl");
-check("fit: impossible headline is rejected, not left overflowing", throwsWith(() => buildValidSlide({ ...base, blocks: [h({ text: "A very long headline that certainly cannot fit into one narrow cell at this size", size: "4xl", w: 4 })] }, "s", t0), /cannot fit/));
-check("fit: hopeless text is rejected with guidance", throwsWith(() => buildValidSlide({ ...base, blocks: [h({ text: "x ".repeat(300), size: "3xl", w: 2, h: 1 })] }, "s", t0), /cannot fit/));
+check("fit: oversized heading grows into free space or is shrunk to fit", mid.blocks![0].size !== "4xl" || mid.blocks![0].h! > 2);
 
 const resp = parseModelResponse({ reply: "ok", ops: [{ op: "add_slide", after: null, slide: { layout: "bento", blocks: [h({})] } }, { op: "update_slide", id: "a", set: { variant: null, layout: "columns" } }] });
 check("parseModelResponse repairs slides before strict parse", (resp.response.ops[0] as any).slide.layout === "freeform" && (resp.response.ops[1] as any).set.layout === "two_column" && (resp.response.ops[1] as any).set.variant === null);

@@ -3,10 +3,11 @@ import type { Db } from "../db";
 import { schema } from "../db";
 import type { Env } from "../env";
 import { decryptSecret } from "../lib/crypto";
-import { LAYOUT_IDS, migrateDocument, type PresentationDocument } from "../../shared/document";
+import { LAYOUT_IDS, migrateDocument, outline, type PresentationDocument } from "../../shared/document";
 import { FREEFORM_EXAMPLES, LAYOUT_EXAMPLES } from "../../shared/examples";
 import { normalizeTokens } from "../../shared/tokens";
-import { applyPatch, parseModelResponse, PatchError, type ModelResponse } from "../../shared/patch";
+import { applyFallbacks, applyPatch, parseModelResponse, PatchError, type Fallback, type PatchOp } from "../../shared/patch";
+import { composeReply } from "./summary";
 import { AiError, createAdapter, DEFAULT_CAPABILITIES, type AiConfig, type Msg, type ToolDef, type Usage } from "./adapter";
 import { buildMessages, RECENT_TURNS } from "./context";
 import { buildSystemPrefix, PATCH_JSON_SCHEMA } from "./prompt";
@@ -102,14 +103,25 @@ export async function runChat(db: Db, env: Env, user: User, pres: Presentation, 
     return `Unknown tool ${name}`;
   }
 
-  let response: ModelResponse | null = null;
-  let result: ReturnType<typeof applyPatch> | null = null;
+  // The model answers with ops. Each op is applied on its own: valid ops land, a failing slide gets targeted feedback
+  // (only that slide's error, not the whole context again) and a few retries, and what still fails falls back to a
+  // simpler layout or the previous slide. One stubborn slide never costs the whole change.
+  const MAX_RETRIES = 3;
+  let working = doc;
+  let workingTokens = tokens;
+  const appliedOps: PatchOp[] = [];
+  let pending: PendingOp[] = [];
+  let modelReply = "";
+  let gotResponse = false;
   let lastError = "";
-  let repairNotes: string[] = [];
-  for (let round = 0; round < 6 && !result; round++) {
+  let retries = 0;
+  let toolRounds = 0;
+  const notes: string[] = [];
+  const log: string[] = [];
+  for (let round = 0; round < 14; round++) {
     const r = await adapter.complete({ messages: convo, tools: TOOLS, jsonSchema: { name: "vellum_patch", schema: PATCH_JSON_SCHEMA }, cacheKey: `vellum:${user.id}`, maxOutputTokens: 32000 });
     add(r.usage);
-    if (r.toolCalls.length) {
+    if (r.toolCalls.length && toolRounds++ < 6) {
       convo.push({ role: "assistant", content: r.content, toolCalls: r.toolCalls });
       for (const tc of r.toolCalls) {
         toolLog.push(tc.name);
@@ -117,38 +129,119 @@ export async function runChat(db: Db, env: Env, user: User, pres: Presentation, 
       }
       continue;
     }
+    let parsed: ReturnType<typeof parseModelJson>;
     try {
-      const parsed = parseModelJson(r.content);
-      response = parsed.response;
-      result = applyPatch(doc, tokens, response.ops);
-      repairNotes = [...new Set([...parsed.notes, ...result.notes])].slice(0, 12);
+      parsed = parseModelJson(r.content);
     } catch (e) {
       lastError = e instanceof Error ? e.message : String(e);
-      if (round >= 3) break;
+      if (retries >= MAX_RETRIES) break;
+      retries++;
+      log.push(`Retry ${retries}: the response could not be read (${lastError.slice(0, 200)})`);
+      convo.push({ role: "assistant", content: r.content });
+      convo.push({ role: "user", content: `Your previous response could not be read: ${lastError}\nReturn the corrected JSON object only.` });
+      continue;
+    }
+    gotResponse = true;
+    notes.push(...parsed.notes);
+    let ops = parsed.response.ops;
+    if (retries > 0 && pending.length) ops = retryOps(ops, pending); // a retry may only touch what failed
+    if (!modelReply || retries === 0) modelReply = parsed.response.reply;
+    let res: ReturnType<typeof applyPatch>;
+    try {
+      res = applyPatch(working, workingTokens, ops, { lenient: true });
+    } catch (e) {
+      lastError = e instanceof Error ? e.message : String(e);
+      if (retries >= MAX_RETRIES) break;
+      retries++;
+      log.push(`Retry ${retries}: the result did not validate (${lastError.slice(0, 200)})`);
       convo.push({ role: "assistant", content: r.content });
       convo.push({ role: "user", content: `Your previous response could not be applied: ${lastError}\nReturn the corrected JSON object only.` });
+      continue;
     }
+    working = res.document; workingTokens = res.tokens;
+    appliedOps.push(...res.applied);
+    notes.push(...res.notes);
+    const attempted = new Set(ops.map((o) => ("id" in o ? o.id : undefined)).filter(Boolean));
+    const addsAttempted = ops.some((o) => o.op === "add_slide");
+    const leftover = retries > 0 ? pending.filter((p) => ((p.op as { op?: string })?.op === "add_slide" ? !addsAttempted : !attempted.has(p.target))) : [];
+    pending = [
+      ...leftover,
+      ...parsed.rejected.map((x) => pendingFromRaw(x.raw, x.message)),
+      ...res.failures.map((f) => ({ target: f.target, message: f.message, op: f.op as unknown })),
+    ];
+    // Retries only count for the slides that were failing; unaffected failures stay in `pending` until fixed.
+    if (!pending.length) break;
+    if (retries >= MAX_RETRIES) break;
+    retries++;
+    log.push(`Retry ${retries}: ${pending.length} slide change${pending.length === 1 ? "" : "s"} did not fit (${pending.map((x) => x.target ?? "?").join(", ")})`);
+    convo.length = 0;
+    convo.push(...retryMessages(messages[0], input.text, working, pending));
   }
 
   const asstSeq = userSeq + 1;
-  if (!response || !result) {
-    const msg = `I could not produce a valid change (${lastError || "no response"}). Nothing was modified; try rephrasing.`;
+  let fallbacks: Fallback[] = [];
+  if (gotResponse && pending.length) {
+    const fb = applyFallbacks(working, workingTokens, pending.map((x) => ({ index: 0, op: x.op as PatchOp, target: x.target, message: x.message })));
+    working = fb.document;
+    appliedOps.push(...fb.ops);
+    fallbacks = fb.fallbacks;
+    log.push(...fb.fallbacks.map((f) => f.message));
+  }
+  if (!gotResponse) {
+    const msg = `I could not read the model's answer (${lastError || "no response"}). Nothing was modified; try again or rephrase.`;
     await db.insert(schema.presentationMessages).values({ userId: user.id, presentationId: pres.id, seq: asstSeq, role: "assistant", content: msg, meta: { error: lastError, usage } });
     throw new AiError(msg, 422);
   }
 
-  const changed = response.ops.length > 0;
+  const changed = appliedOps.length > 0;
+  if (!changed && pending.length) {
+    const msg = `I could not apply that change (${pending[0].message.slice(0, 300)}). Nothing was modified; try rephrasing or asking for fewer slides at a time.`;
+    await db.insert(schema.presentationMessages).values({ userId: user.id, presentationId: pres.id, seq: asstSeq, role: "assistant", content: msg, meta: { error: pending[0].message, usage, retries } });
+    throw new AiError(msg, 422);
+  }
+  const reply = composeReply({ modelReply, applied: appliedOps, slideCount: doc.slides.length, retries, fallbacks });
+  const repairNotes = [...new Set([...log, ...notes])].slice(0, 24);
+  const stats = { ops: appliedOps.length, opTypes: appliedOps.map((o) => o.op), usage, focusIds, estimatedTokens, tools: toolLog, repairs: repairNotes, retries, fallbacks: fallbacks.map((f) => f.how) };
   let revision = pres.revision;
   const [asst] = await db.insert(schema.presentationMessages).values({
-    userId: user.id, presentationId: pres.id, seq: asstSeq, role: "assistant", content: response.reply,
-    meta: { ops: response.ops.length, opTypes: response.ops.map((o) => o.op), usage, focusIds, estimatedTokens, tools: toolLog, repairs: repairNotes },
+    userId: user.id, presentationId: pres.id, seq: asstSeq, role: "assistant", content: reply, meta: stats,
   }).returning({ id: schema.presentationMessages.id });
   if (changed) {
-    revision = await commitRevision(db, pres, result.document, result.tokens, "ai", { label: input.text.slice(0, 120), patch: response.ops, messageId: asst.id });
-    await db.update(schema.presentationMessages).set({ meta: { ops: response.ops.length, opTypes: response.ops.map((o) => o.op), usage, focusIds, estimatedTokens, tools: toolLog, repairs: repairNotes, revision } })
-      .where(eq(schema.presentationMessages.id, asst.id));
+    revision = await commitRevision(db, pres, working, workingTokens, "ai", { label: input.text.slice(0, 120), patch: appliedOps, messageId: asst.id });
+    await db.update(schema.presentationMessages).set({ meta: { ...stats, revision } }).where(eq(schema.presentationMessages.id, asst.id));
   }
-  return { reply: response.reply, ops: response.ops, revision, changed, usage, focusIds, estimatedTokens, userSeq, repairs: repairNotes };
+  return { reply, ops: appliedOps, revision, changed, usage, focusIds, estimatedTokens, userSeq, repairs: repairNotes, retries, fallbacks: fallbacks.map((f) => f.how) };
+}
+
+type PendingOp = { target?: string; message: string; op: unknown };
+
+function pendingFromRaw(raw: unknown, message: string): PendingOp {
+  const o = raw as { id?: string; slide?: { id?: string } } | null;
+  return { target: o?.id ?? o?.slide?.id, message, op: raw };
+}
+
+/** In a retry round only ops for the failed slides (plus idempotent set_* ops) may apply, so nothing is applied twice. */
+function retryOps(ops: PatchOp[], pending: PendingOp[]): PatchOp[] {
+  const targets = new Set(pending.map((p) => p.target).filter(Boolean));
+  let adds = pending.filter((p) => (p.op as { op?: string })?.op === "add_slide").length;
+  return ops.filter((o) => {
+    if (o.op === "set_title" || o.op === "set_tokens") return true;
+    if (o.op === "add_slide") return adds-- > 0;
+    if (o.op === "replace_slide" || o.op === "update_slide") return targets.has(o.id);
+    return false;
+  });
+}
+
+/** Compact retry conversation: stable prefix (cached) + outline + the failed ops + per-slide errors. */
+function retryMessages(system: Msg, request: string, doc: PresentationDocument, pending: PendingOp[]): Msg[] {
+  const failed = pending.map((p) => p.op);
+  const lines = pending.map((p) => `- ${p.target ?? "op"}: ${p.message.slice(0, 500)}`).join("\n");
+  return [
+    system,
+    { role: "user", content: `<deck_outline>${JSON.stringify(outline(doc))}</deck_outline>\n<request>${request}</request>` },
+    { role: "assistant", content: JSON.stringify({ reply: "", ops: failed }) },
+    { role: "user", content: `Everything else in your answer was applied. These ${pending.length} op(s) could not be, because:\n${lines}\n\nReturn {"reply": "...", "ops": [...]} with ONLY corrected versions of these ops (same slide ids). Make each slide simpler if needed: fewer blocks, no overlapping text blocks, shorter text, bigger areas for cards. Do not resend anything else.` },
+  ];
 }
 
 /**
