@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
+import { useSearch } from "../App";
+import { Empty, Icon } from "../ui";
 
 export function Swatches({ tokens }: { tokens: any }) {
   const c = tokens.colors;
@@ -17,6 +19,9 @@ export function DesignSystemsPage() {
   const [presets, setPresets] = useState<any[]>([]);
   const [creating, setCreating] = useState(false);
   const nav = useNavigate();
+  const { q } = useSearch();
+  const needle = q.trim().toLowerCase();
+  const shown = rows?.filter((d) => !needle || d.name.toLowerCase().includes(needle)) ?? null;
   useEffect(() => { api("/design-systems").then((r) => setRows(r.designSystems)); api("/design-systems/presets").then((r) => setPresets(r.presets)); }, []);
   const create = async (presetIndex: number, name: string) => {
     const r = await api("/design-systems", { body: { name, presetIndex } });
@@ -26,12 +31,13 @@ export function DesignSystemsPage() {
     <div className="page">
       <header className="page-head">
         <div><h1>Design systems</h1><p className="muted">Colors, type, logo, layout rhythm, motion and chart style. Presentations snapshot one when they're created.</p></div>
-        <div className="row"><Link className="btn ghost" to="/import?mode=design">Import from HTML</Link><button className="primary" onClick={() => setCreating(true)}>New design system</button></div>
+        <div className="row"><Link className="btn" to="/import?mode=design"><Icon name="file-up" size={16} />Import from HTML</Link><button className="primary" onClick={() => setCreating(true)}><Icon name="plus" size={16} />New design system</button></div>
       </header>
-      {rows && rows.length === 0 && !creating && <div className="empty card"><h3>No design systems yet</h3><p className="muted">Start from a preset and make it yours.</p><button className="primary" onClick={() => setCreating(true)}>New design system</button></div>}
+      {rows && rows.length === 0 && !creating && <Empty icon="palette" title="No design systems yet"><p>Start from a preset and make it yours, or import one from an HTML deck.</p><button className="primary" onClick={() => setCreating(true)}>New design system</button></Empty>}
+      {rows && rows.length > 0 && shown!.length === 0 && <Empty icon="search" title="No matches"><p>No design system name matches “{q}”.</p></Empty>}
       {creating && (
         <div className="card">
-          <h3>Start from a preset</h3>
+          <div className="row between"><h3>Start from a preset</h3><button className="ghost small" onClick={() => setCreating(false)}>Cancel</button></div>
           <div className="grid presets">
             {presets.map((p) => (
               <button key={p.index} className="preset" onClick={() => create(p.index, p.name)}>
@@ -43,10 +49,10 @@ export function DesignSystemsPage() {
         </div>
       )}
       <div className="grid cards">
-        {rows?.map((d) => (
+        {shown?.map((d) => (
           <Link key={d.id} to={`/design-systems/${d.id}`} className="ds-card">
             <Swatches tokens={d.tokens} />
-            <div className="deck-meta"><b>{d.name}</b><span className="muted small">{d.visibility === "global" ? <em className="pill">{d.owned ? "Global · yours" : "Global"}</em> : d.source === "ingest" ? "Imported" : d.tokens.typography.headingFont}</span></div>
+            <div className="deck-meta"><span className="t"><b>{d.name}</b><span>{d.tokens.typography.headingFont} / {d.tokens.typography.bodyFont}</span></span>{d.visibility === "global" ? <em className="pill accent">{d.owned ? "Global · yours" : "Global"}</em> : d.source === "ingest" ? <em className="pill">Imported</em> : null}</div>
           </Link>
         ))}
       </div>

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useAuth } from "../App";
+import { ThemeControl } from "../ui";
+import { usePref } from "../theme/theme";
 
 export function SettingsPage() {
   const { state, refresh } = useAuth();
@@ -26,9 +28,10 @@ export function SettingsPage() {
   };
   return (
     <div className="page narrow-page">
-      <header className="page-head"><div><h1>Settings</h1><p className="muted">AI provider for the studio chat. Any OpenAI-compatible API works.</p></div></header>
-      <form className="card form" onSubmit={save}>
-        <h3>AI provider</h3>
+      <header className="page-head"><div><h1>Settings</h1><p className="muted">Appearance, the AI provider for the studio chat, and your account.</p></div></header>
+      <Appearance />
+      <form className="card form" onSubmit={save} aria-labelledby="ai-h">
+        <div><h3 id="ai-h">AI provider</h3><p className="muted small">Any OpenAI-compatible API works.</p></div>
         <label>Model name<input value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder="gpt-6-luna" required /></label>
         <label>Base URL<input value={form.baseUrl} onChange={(e) => setForm({ ...form, baseUrl: e.target.value })} placeholder="https://api.openai.com/v1" required /></label>
         <label>API token
@@ -53,7 +56,7 @@ export function SettingsPage() {
           <label>Soft input limit (tokens per request)<input type="number" min={8000} max={1000000} value={form.capabilities.softInputLimit ?? 200000} onChange={(e) => cap("softInputLimit", Number(e.target.value))} />
             <span className="muted small">Context is trimmed to stay under this. gpt-6-luna bills prompts over 272K input tokens at 2x.</span></label>
         </details>
-        {status && <div className={status.ok ? "success" : "error"}>{status.msg}</div>}
+        {status && <div className={status.ok ? "success" : "error"} role={status.ok ? "status" : "alert"}>{status.msg}</div>}
         <div className="row end"><button className="primary" disabled={busy}>{busy ? "Testing connection…" : "Save & test"}</button></div>
         {s?.lastTestedAt && <p className="muted small">Last tested {new Date(s.lastTestedAt).toLocaleString()} · {s.lastTestOk ? "OK" : "failed"}</p>}
       </form>
@@ -75,8 +78,23 @@ function DeleteAccount({ onDone }: { onDone: () => Promise<void> }) {
       <h3>Delete account</h3>
       <p className="muted small">Removes your account, presentations, design systems and stored AI token. Public links stop working.</p>
       <label>Confirm with your password<input type="password" value={pw} onChange={(e) => setPw(e.target.value)} required autoComplete="current-password" /></label>
-      {err && <div className="error">{err}</div>}
+      {err && <div className="error" role="alert">{err}</div>}
       <div className="row end"><button className="ghost danger" disabled={!pw}>Delete my account</button></div>
     </form>
+  );
+}
+
+/** Device-local reading preferences. Saved in this browser only (no server storage). */
+function Appearance() {
+  const [size, setSize] = usePref<number>("chat-size", 16, [14, 16, 18]);
+  return (
+    <section className="card form" aria-labelledby="ap-h">
+      <div><h3 id="ap-h">Appearance</h3><p className="muted small">Saved in this browser. Presentations always keep their own design system colors.</p></div>
+      <div className="setting"><div><b>Theme</b><span className="muted small">System follows your device's light or dark setting.</span></div><ThemeControl variant="radios" /></div>
+      <div className="setting"><div><b>Chat text size</b><span className="muted small">For long sessions in the studio.</span></div>
+        <fieldset className="segmented" role="radiogroup" aria-label="Chat text size">
+          {([14, 16, 18] as const).map((n) => <label key={n} className={size === n ? "on" : ""}><input type="radio" name="chat-size" checked={size === n} onChange={() => setSize(n)} />{n === 14 ? "Small" : n === 16 ? "Default" : "Large"}</label>)}
+        </fieldset></div>
+    </section>
   );
 }

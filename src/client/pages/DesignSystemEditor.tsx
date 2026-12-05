@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
+import { Icon } from "../ui";
 import fonts from "../../shared/fonts.generated.json";
 import motion from "../../shared/registry/motion.json";
 
@@ -73,7 +74,7 @@ export function DesignSystemEditor() {
   return (
     <div className="editor">
       <div className="editor-form">
-        <div className="row between"><button className="link" onClick={() => nav("/design-systems")}>← Design systems</button><span className="muted small">{msg}</span></div>
+        <div className="row between"><button className="ghost small" onClick={() => nav("/design-systems")}><Icon name="arrow-left" size={16} />Design systems</button><span className="muted small" role="status">{msg}</span></div>
         <input className="title-input" value={ds.name} onChange={(e) => { setDs({ ...ds, name: e.target.value }); setDirty(true); }} />
         <textarea className="desc" rows={2} value={ds.description} onChange={(e) => { setDs({ ...ds, description: e.target.value }); setDirty(true); }} placeholder="What is this system for?" />
 

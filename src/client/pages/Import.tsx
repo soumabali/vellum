@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api";
+import { Icon } from "../ui";
 
 /** "Create from HTML upload": the original is stored as-is and only ever shown from the sandboxed content origin. */
 export function ImportPage() {
@@ -31,7 +32,7 @@ export function ImportPage() {
     <div className="page narrow-page">
       <header className="page-head"><div><h1>Create from HTML upload</h1><p className="muted">Bring an existing HTML deck. Vellum keeps the original untouched, shows it in a sandbox on a separate origin, and can learn its design system.</p></div></header>
       <form className="card stack" onSubmit={submit}>
-        <label className="drop">
+        <label className="drop"><Icon name="file-up" size={24} />
           <input type="file" accept=".html,.htm,text/html" onChange={(e) => setFile(e.target.files?.[0] ?? null)} required />
           <b>{file ? file.name : "Choose an .html file"}</b>
           <span className="muted small">{file ? `${(file.size / 1024).toFixed(0)} KB` : "Up to 10 MB. Inline images over 2 KB are moved to storage automatically."}</span>
@@ -47,8 +48,8 @@ export function ImportPage() {
           ))}
         </fieldset>
         {mode !== "deck" && <label className="check"><input type="checkbox" checked={useAi} onChange={(e) => setUseAi(e.target.checked)} />Use my AI provider to name tokens and infer rules (only CSS measurements are sent, never the deck's text)</label>}
-        {error && <div className="error">{error}</div>}
-        <div className="row end"><button type="button" className="ghost" onClick={() => nav(-1)}>Cancel</button><button className="primary" disabled={!file || busy}>{busy ? "Uploading and analyzing…" : "Upload"}</button></div>
+        {error && <div className="error" role="alert">{error}</div>}
+        <div className="row end"><button type="button" className="ghost" onClick={() => nav(-1)}>Cancel</button><button className="primary" disabled={!file || busy}>{busy ? "Uploading and analyzing…" : <><Icon name="upload" size={16} />Upload</>}</button></div>
       </form>
     </div>
   );

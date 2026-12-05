@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../App";
 import { Swatches } from "./DesignSystems";
+import { Dialog, Empty, Icon } from "../ui";
 
 type U = { id: string; email: string; name: string; role: "user" | "admin"; isActive: boolean; createdAt: string; lastLoginAt: string | null; decks: number };
 const when = (s: string | null) => (s ? new Date(s).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "never");
@@ -48,12 +49,12 @@ function Users() {
   return (
     <div className="card flush">
       <div className="toolbar">
-        <input className="search" placeholder="Search by name or email" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search users" />
-        <span className="muted small">{rows ? `${rows.length} shown · ${total} total` : "Loading…"}</span>
+        <input className="search" type="search" placeholder="Search by name or email" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search users" />
+        <span className="muted small" role="status">{rows ? `${rows.length} shown · ${total} total` : "Loading…"}</span>
       </div>
-      {msg && <div className={msg.ok ? "success" : "error"} style={{ margin: "0 16px 12px" }}>{msg.text}</div>}
-      <table className="admin-table">
-        <thead><tr><th>User</th><th>Role</th><th>Status</th><th>Decks</th><th>Last sign-in</th><th>Joined</th><th /></tr></thead>
+      {msg && <div className={msg.ok ? "success" : "error"} role={msg.ok ? "status" : "alert"} style={{ margin: "12px 16px 0" }}>{msg.text}</div>}
+      <div className="table-wrap"><table className="admin-table">
+        <thead><tr><th>User</th><th>Role</th><th>Status</th><th>Decks</th><th>Last sign-in</th><th>Joined</th><th><span className="sr-only">Actions</span></th></tr></thead>
         <tbody>
           {rows?.map((u) => {
             const self = u.id === state.user!.id;
@@ -65,29 +66,27 @@ function Users() {
                     <option value="user">User</option><option value="admin">Admin</option>
                   </select>
                 </td>
-                <td><span className={`badge ${u.isActive ? "ok" : "bad"}`}>{u.isActive ? "Active" : "Disabled"}</span></td>
+                <td><span className={`badge ${u.isActive ? "ok" : "bad"}`}><Icon name={u.isActive ? "circle-check" : "circle-alert"} size={12} />{u.isActive ? "Active" : "Disabled"}</span></td>
                 <td>{u.decks}</td>
                 <td className="small">{when(u.lastLoginAt)}</td>
                 <td className="small">{when(u.createdAt)}</td>
                 <td className="actions">
                   {!self && <button className="ghost small" onClick={() => run(() => api(`/admin/users/${u.id}`, { method: "PATCH", body: { isActive: !u.isActive } }), `${u.email} ${u.isActive ? "disabled" : "enabled"}`)}>{u.isActive ? "Disable" : "Enable"}</button>}
                   <button className="ghost small" onClick={() => confirm(`Reset the password for ${u.email}? They are signed out everywhere.`) && run(async () => { const r = await api(`/admin/users/${u.id}/reset-password`, { method: "POST" }); setTemp({ email: u.email, password: r.temporaryPassword }); }, `Password reset for ${u.email}`)}>Reset password</button>
-                  {u.role !== "admin" && u.isActive && <button className="small" onClick={() => viewAs(u)} title="Read-only, 30 minutes, recorded in the audit log">View as</button>}
+                  {u.role !== "admin" && u.isActive && <button className="small" onClick={() => viewAs(u)} title="Read-only, 30 minutes, recorded in the audit log"><Icon name="eye" size={16} />View as</button>}
                 </td>
               </tr>
             );
           })}
         </tbody>
-      </table>
+      </table></div>
+      {rows?.length === 0 && <div style={{ padding: 16 }}><Empty icon="search" title="No users match"><p>Try another name or email.</p></Empty></div>}
       {temp && (
-        <div className="modal-bg" onClick={() => setTemp(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>Temporary password</h2>
-            <p className="muted small">Shown once. Send it to {temp.email} privately; they can sign in with it right away.</p>
-            <code className="temp-pw">{temp.password}</code>
-            <div className="row end"><button className="ghost" onClick={() => navigator.clipboard?.writeText(temp.password)}>Copy</button><button className="primary" onClick={() => setTemp(null)}>Done</button></div>
-          </div>
-        </div>
+        <Dialog title="Temporary password" onClose={() => setTemp(null)}>
+          <p className="muted">Shown once. Send it to {temp.email} privately; they can sign in with it right away.</p>
+          <code className="temp-pw">{temp.password}</code>
+          <div className="row end"><button className="ghost" onClick={() => navigator.clipboard?.writeText(temp.password)}><Icon name="copy" size={16} />Copy</button><button className="primary" onClick={() => setTemp(null)}>Done</button></div>
+        </Dialog>
       )}
     </div>
   );
@@ -101,7 +100,7 @@ function Audit() {
   const [rows, setRows] = useState<any[] | null>(null);
   useEffect(() => { api("/admin/audit").then((r) => setRows(r.entries)); }, []);
   return (
-    <div className="card flush">
+    <div className="card flush table-wrap">
       <table className="admin-table">
         <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Details</th></tr></thead>
         <tbody>
@@ -122,7 +121,7 @@ function Insights() {
   return (
     <div className="insights">
       <p className="muted small">Written automatically for every HTML ingest by any user. Design patterns only: palettes, type, components and layouts. Never deck content.</p>
-      {rows?.length === 0 && <div className="empty card"><h3>No ingests yet</h3></div>}
+      {rows?.length === 0 && <Empty icon="file-up" title="No ingests yet"><p>Insight notes appear here after anyone imports an HTML deck.</p></Empty>}
       {rows?.map((n) => (
         <article key={n.id} className="card insight">
           <header className="row between"><div className="row"><span className={`score s${Math.floor(n.qualityScore / 20)}`}>{n.qualityScore}</span><b>{n.summary}</b></div><span className="muted small">{n.userEmail} · {when(n.createdAt)} · {n.source === "ai" ? "AI" : "heuristic"}</span></header>
@@ -146,13 +145,13 @@ function Systems() {
   const toggle = async (d: any) => { await api(`/admin/design-systems/${d.id}/visibility`, { body: { visibility: d.visibility === "global" ? "private" : "global" } }); load(); };
   return (
     <div className="grid cards">
-      {rows?.length === 0 && <div className="empty card"><h3>No imported or global design systems yet</h3></div>}
+      {rows?.length === 0 && <Empty icon="palette" title="No imported or global design systems yet" />}
       {rows?.map((d) => (
         <div key={d.id} className="ds-card">
           <Swatches tokens={d.tokens} />
           <div className="deck-meta col"><b>{d.name}</b><span className="muted small">{d.email} · {d.source === "ingest" ? "imported" : "manual"}</span>
-            <div className="row between"><span className={`badge ${d.visibility === "global" ? "ok" : ""}`}>{d.visibility === "global" ? "Global" : "Private"}</span>
-              <button className="small" onClick={() => toggle(d)}>{d.visibility === "global" ? "Make private" : "Promote to global"}</button></div></div>
+            <div className="row between"><span className={`badge ${d.visibility === "global" ? "ok" : ""}`}><Icon name={d.visibility === "global" ? "layers" : "lock"} size={12} />{d.visibility === "global" ? "Global" : "Private"}</span>
+              <button className="small" onClick={() => toggle(d)} aria-label={`${d.visibility === "global" ? "Make private" : "Promote to global"}: ${d.name}`}>{d.visibility === "global" ? "Make private" : "Promote to global"}</button></div></div>
         </div>
       ))}
     </div>

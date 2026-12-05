@@ -17,7 +17,7 @@ export function IngestPage() {
     if (!d) return;
     fetch("/api/design-systems/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tokens: d.ingest.proposal.tokens }) }).then((r) => r.text()).then(setHtml);
   }, [d]);
-  if (error) return <div className="page"><div className="error">{error}</div></div>;
+  if (error) return <div className="page"><div className="error" role="alert">{error}</div></div>;
   if (!d) return <div className="center-screen muted">Analyzing…</div>;
   const prop = d.ingest.proposal, t = prop.tokens, rules = prop.rules ?? {}, x = d.extracted;
   const deckId = params.get("deck");
