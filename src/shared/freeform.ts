@@ -22,7 +22,7 @@ export const DIRECTIONS = ["row", "column"] as const;
 export const SHAPES = ["blob", "blob2", "blob3", "circle", "ring", "square", "pill", "arc", "line", "glow", "gradient", "dots", "grid", "stripes", "wave"] as const;
 export const RATIOS = ["16:9", "4:3", "1:1", "3:4", "fill"] as const;
 
-export const BLOCK_TYPES = ["heading", "text", "list", "stat", "icon", "image", "chart", "quote", "card", "badge", "button", "divider", "spacer", "shape", "steps"] as const;
+export const BLOCK_TYPES = ["heading", "text", "list", "stat", "icon", "image", "chart", "quote", "card", "badge", "button", "divider", "spacer", "shape", "steps", "meter", "diagram"] as const;
 export type BlockType = (typeof BLOCK_TYPES)[number];
 
 const COMMON = ["type", "col", "row", "w", "h", "align", "valign", "size", "tone", "enter", "order", "grow", "bleed", "layer"] as const;
@@ -43,6 +43,8 @@ export const BLOCK_SPECS: Record<BlockType, Spec> = {
   divider: { required: [], optional: ["direction"], variants: ["line", "dashed", "accent", "thick"], desc: "Rule. direction row = horizontal line, column = vertical line." },
   spacer: { required: [], optional: [], desc: "Empty space (inside a card; size sets the height, grow fills)." },
   shape: { required: ["shape"], optional: ["tone2", "opacity", "rotate"], desc: "Decoration from a fixed set, coloured from tokens (tone, tone2 for gradients). Usually layer back, may bleed to the slide edge." },
+  meter: { required: [], optional: ["value", "label", "detail", "icon", "items"], variants: ["ring", "bar", "gauge", "pictogram", "bars"], defaultSize: "3xl", desc: "Quantity visual (SVG). value \"72%\" or \"7/10\". ring (donut, big number inside), gauge (half dial), bar (one progress bar, label+value), bars (items [{text, detail:\"72%\"}] compared as horizontal bars), pictogram (7/10 -> 10 icons, 7 filled; icon = registry icon like \"user\"). size = number size. Fills its area: give ring/gauge/pictogram at least 3 cols x 3 rows." },
+  diagram: { required: ["items"], optional: ["label", "detail", "direction"], variants: ["flow", "beforeafter", "funnel", "pyramid", "cycle", "hub", "pressure", "venn", "matrix"], defaultSize: "m", desc: "Concept diagram (SVG/HTML), items [{text, detail?, icon?, label?}] (2-8). flow = boxes joined by arrows (direction row|column); beforeafter = 2 panels with a big arrow (item.label overrides Before/After); funnel = narrowing layers (item.label = the figure, top first); pyramid = layers top to base; cycle = loop of 3-6 nodes; hub = centre label with spokes; pressure = items pushing on the centre label (use for forces/threats); venn = 2-3 overlapping circles (label = overlap); matrix = 2x2 (items TL,TR,BL,BR; label = x axis, detail = y axis). Fills its area: give at least 6 cols x 3 rows (cycle/hub/pressure/venn/matrix 5+ rows)." },
   steps: { required: ["items"], optional: ["direction", "gap"], defaultSize: "m", desc: "2-6 step/timeline row with numbered or icon nodes. items: [{label?, text(title), detail?, icon?}]. direction row (default) or column." },
 };
 
@@ -127,7 +129,11 @@ const BLOCK_ALIASES: Record<string, BlockType> = {
   space: "spacer", gap: "spacer",
   decoration: "shape", decor: "shape", ornament: "shape", background: "shape", blob: "shape",
   timeline: "steps", process: "steps", step: "steps", stepper: "steps", roadmap: "steps",
+  progress: "meter", gauge: "meter", ring: "meter", progressbar: "meter", progress_bar: "meter", pictogram: "meter", meter_bars: "meter",
+  infographic: "diagram", funnel: "diagram", pyramid: "diagram", venn: "diagram", matrix: "diagram", cycle: "diagram", flow: "diagram", flowchart: "diagram", hub: "diagram", before_after: "diagram", beforeafter: "diagram", pressure: "diagram", loop: "diagram", quadrant: "diagram",
 };
+/** An alias that names a variant (e.g. "funnel") also selects it. */
+const ALIAS_VARIANT: Record<string, string> = { gauge: "gauge", ring: "ring", progress: "bar", progressbar: "bar", progress_bar: "bar", pictogram: "pictogram", meter_bars: "bars", funnel: "funnel", pyramid: "pyramid", venn: "venn", matrix: "matrix", quadrant: "matrix", cycle: "cycle", loop: "cycle", flow: "flow", flowchart: "flow", hub: "hub", before_after: "beforeafter", beforeafter: "beforeafter", pressure: "pressure" };
 const ALIGN_ALIASES: Record<string, string> = { left: "start", top: "start", right: "end", bottom: "end", middle: "center", centre: "center", centered: "center" };
 const SIZE_ALIASES: Record<string, string> = { small: "s", sm: "s", medium: "m", md: "m", large: "l", lg: "l", h1: "3xl", h2: "2xl", h3: "xl", display: "4xl", huge: "mega", xxl: "2xl", "xx_large": "2xl", "x_large": "xl", "x_small": "xs", tiny: "xs", "2x": "2xl", "3x": "3xl", "4x": "4xl" };
 const TONE_ALIASES: Record<string, string> = { primary: "accent", brand: "accent", secondary: "muted", gray: "muted", grey: "muted", dim: "muted", dark: "inverse", contrast: "inverse", light: "surface", neutral: "default", normal: "default", chart1: "c1", chart2: "c2", chart3: "c3", chart4: "c4", chart5: "c5", chart6: "c6", tint: "soft", highlight: "soft" };
@@ -137,6 +143,8 @@ const FIELD_ALIASES: Partial<Record<BlockType, Record<string, string>>> = {
   text: { content: "text", body: "text", title: "text" },
   list: { bullets: "items", points: "items" },
   steps: { bullets: "items", steps: "items" },
+  meter: { percent: "value", percentage: "value", number: "value", title: "label", description: "detail", bars: "items", points: "items" },
+  diagram: { steps: "items", nodes: "items", layers: "items", stages: "items", bullets: "items", points: "items", title: "label", x_axis: "label", y_axis: "detail" },
   stat: { number: "value", stat: "value", title: "label", description: "detail" },
   image: { src: "asset", url: "asset", image: "asset", alt_text: "alt" },
   badge: { content: "text", label: "text", title: "text" },
@@ -164,6 +172,7 @@ function repairBlock(raw: unknown, top: boolean, notes: string[], where: string)
     // an alias like "subtitle" implies a variant; keep text styling intent
     if (mapped === "text" && t !== "text" && !b.variant && ["eyebrow", "caption", "label", "lead"].includes(t)) b.variant = t;
     if (mapped === "text" && t === "subtitle" && !b.variant) b.variant = "lead";
+    if ((mapped === "meter" || mapped === "diagram") && t !== mapped && !b.variant && ALIAS_VARIANT[t]) b.variant = ALIAS_VARIANT[t];
     if (mapped === "heading" && ["h1", "h2", "h3"].includes(t) && !b.size) b.size = t === "h1" ? "3xl" : t === "h2" ? "2xl" : "xl";
   }
   const type = b.type as BlockType;
@@ -225,6 +234,8 @@ function sanitizeBlock(b: Record<string, unknown>, notes: string[], where: strin
     const v = b[k];
     if (v === undefined || v === "" || (Array.isArray(v) && v.length === 0)) { notes.push(`${where}: ${type} block without "${k}" removed`); return null; }
   }
+  if (type === "meter" && b.value === undefined && !(Array.isArray(b.items) && b.items.length)) { notes.push(`${where}: meter block without value or items removed`); return null; }
+  if (type === "diagram" && Array.isArray(b.items) && b.items.length < 2) { notes.push(`${where}: diagram needs 2+ items, removed`); return null; }
   if (type === "steps" && Array.isArray(b.items) && b.items.length < 2) { notes.push(`${where}: steps block needs 2+ items, removed`); return null; }
   return b;
 }
@@ -246,7 +257,7 @@ function clampPlacement(b: Record<string, unknown> | null, notes: string[], wher
 
 const LAYOUT_LIST = layoutsRegistry.map((l) => l.id);
 const LAYOUT_VARIANT_MAP: Record<string, string[]> = Object.fromEntries(layoutsRegistry.map((l) => [l.id, (l as { variants?: string[] }).variants ?? []]));
-const SLIDE_ENUMS: Record<string, readonly string[]> = { background: ["default", "surface", "accent", "inverse", "gradient", "aurora", "dots", "grid", "image"], align: ["left", "center"], density: ["compact", "comfortable", "airy"], cards: ["outline", "solid", "soft", "flat"] };
+const SLIDE_ENUMS: Record<string, readonly string[]> = { background: ["default", "surface", "accent", "inverse", "gradient", "aurora", "dots", "grid", "image"], align: ["left", "center"], density: ["compact", "comfortable", "airy"], cards: ["outline", "solid", "soft", "flat"], arrange: ["hero", "split", "cards", "bento"] };
 /** Best-effort mapping of an unknown layout id to the closest real one. */
 function guessLayout(l: string): string {
   const rules: [RegExp, string][] = [[/free|bento|grid|canvas|custom|collage|dashboard|infograph/, "freeform"], [/column|pillar|feature|card/, "two_column"], [/compar|versus|vs|pros|cons|before|after/, "comparison"], [/time|step|road|process|flow|journey|milestone/, "timeline"], [/stat|number|metric|kpi|figure/, "stat"], [/chart|graph|plot|data/, "chart"], [/quote|testimon/, "quote"], [/image|photo|picture|media|visual/, "image_text"], [/title|cover|hero|intro|opening|welcome/, "title"], [/section|divider|chapter|break/, "section"], [/clos|end|thank|cta|contact|outro|final/, "closing"]];
@@ -334,6 +345,18 @@ export function gridMetrics(t: DesignTokens, density?: string) {
 }
 export const fsPx = (t: DesignTokens, size: (typeof SIZES)[number]) => t.typography.baseSize * t.typography.scale ** SIZE_EXP[size];
 
+/** Measured average advance (em per character) of the bundled fonts at weight 400 / 700 (headless Chrome, English copy). */
+const FONT_EM: Record<string, [number, number]> = {
+  Inter: [0.473, 0.489], Manrope: [0.461, 0.486], "Space Grotesk": [0.492, 0.492], Sora: [0.509, 0.52], "IBM Plex Sans": [0.449, 0.472],
+  Fraunces: [0.468, 0.499], "Playfair Display": [0.449, 0.46], "DM Serif Display": [0.444, 0.444], "Instrument Serif": [0.339, 0.339], "JetBrains Mono": [0.6, 0.6],
+};
+/** Character width factor for line-count estimates: measured advance + 8% for ragged wrapping; unknown fonts stay at the old 0.5. */
+function fontCw(family: string | undefined, weight: number | undefined, tracking = 0): number {
+  const m = family ? FONT_EM[family] : undefined;
+  if (!m) return 0.5;
+  return (((weight ?? 400) >= 600 ? m[1] : m[0]) + tracking) * 1.08;
+}
+
 function lines(text: string, width: number, px: number, cw: number) {
   if (width <= 0) return 99;
   return plainText(text).split("\n").reduce((n, para) => n + Math.max(1, Math.ceil((para.length * px * cw) / width)), 0);
@@ -346,11 +369,13 @@ export function estimateHeight(b: Block | LeafBlock, width: number, t: DesignTok
   const px = fsPx(t, size);
   const upper = t.typography.headingCase === "uppercase" ? 1.3 : 1;
   switch (type) {
-    case "heading": return lines(b.text ?? "", width, px, 0.5 * upper) * px * 1.08;
+    case "heading": return lines(b.text ?? "", width, px, fontCw(t.typography.headingFont, t.typography.headingWeight, t.typography.headingTracking) * upper) * px * 1.08;
     case "text": {
+      // variant sizes are em-relative to the block size in the renderer (.v-lead 1.18em, .v-caption .8em, .v-eyebrow .7em)
       const v = b.variant ?? "body";
-      const tpx = v === "lead" ? fsPx(t, b.size ?? "l") : v === "eyebrow" || v === "caption" ? fsPx(t, b.size ?? "xs") : v === "label" ? fsPx(t, b.size ?? "s") : px;
-      return lines(b.text ?? "", width, tpx, v === "label" || v === "eyebrow" ? 0.66 : 0.53) * tpx * (v === "lead" ? 1.38 : 1.4);
+      const k = v === "lead" ? 1.18 : v === "caption" ? 0.8 : v === "eyebrow" ? 0.7 : v === "label" ? 0.85 : 1;
+      const tpx = px * k;
+      return lines(b.text ?? "", width, tpx, v === "label" || v === "eyebrow" ? 0.66 : Math.max(0.46, fontCw(t.typography.bodyFont, t.typography.bodyWeight))) * tpx * (v === "lead" ? 1.38 : 1.4);
     }
     case "list": {
       const gap = GAP_PX[b.gap ?? "m"];
@@ -366,7 +391,7 @@ export function estimateHeight(b: Block | LeafBlock, width: number, t: DesignTok
     }
     case "badge": return px * 2.4;
     case "button": return px * 3;
-    case "icon": return px * (b.variant === "plain" || !b.variant ? 1.7 : 2.1);
+    case "icon": return px * (b.variant === "plain" || !b.variant ? 1.0 : 1.9);
     case "divider": return 8;
     case "card": {
       const pad = PAD_PX[b.pad ?? "m"], gap = GAP_PX[b.gap ?? "m"];
@@ -411,7 +436,9 @@ function placeMissing(blocks: Block[], t: DesignTokens, density: string | undefi
     if (placed(b)) return;
     const wide = ["heading", "text", "list", "steps", "quote", "chart"].includes(b.type);
     b.col ??= 1;
-    b.w ??= wide ? GRID_COLS - b.col + 1 : Math.min(4, GRID_COLS - b.col + 1);
+    const viz = b.type === "meter" || b.type === "diagram";
+    b.w ??= viz ? Math.min(b.type === "diagram" ? 6 : 4, GRID_COLS - b.col + 1) : wide ? GRID_COLS - b.col + 1 : Math.min(4, GRID_COLS - b.col + 1);
+    if (b.h === undefined && viz) b.h = 4;
     if (b.h === undefined) {
       const need = estimateHeight(b, b.w * g.colW + (b.w - 1) * g.gap, t);
       b.h = clamp(Math.ceil((need + g.gap) / (g.rowH + g.gap)), 1, GRID_ROWS);
@@ -466,7 +493,8 @@ function resolveOverlaps(blocks: Block[], notes: string[], errors: string[]) {
   }
 }
 
-const MIN_SIZE: Partial<Record<BlockType, (typeof SIZES)[number]>> = { heading: "m", text: "xs", list: "xs", quote: "s", stat: "xl", steps: "xs", icon: "m" };
+// readable floors: type is only stepped down this far; below that the text is shortened instead
+const MIN_SIZE: Partial<Record<BlockType, (typeof SIZES)[number]>> = { heading: "xl", text: "s", list: "s", quote: "m", stat: "xl", steps: "s", icon: "l" };
 const SIZED = new Set<BlockType>(["heading", "text", "list", "stat", "quote", "icon", "steps"]);
 const sizeOf = (b: Block | LeafBlock) => (b.size ?? BLOCK_SPECS[b.type as BlockType].defaultSize ?? "m") as (typeof SIZES)[number];
 /** Steps a block's type size down; returns false when it is at its floor. */
@@ -515,8 +543,10 @@ const textLen = (b: Block | LeafBlock): number => ((b as Block).blocks ?? []).re
 
 function growInto(blocks: Block[], b: Block, g: ReturnType<typeof gridMetrics>, t: DesignTokens): boolean {
   let grew = false;
-  const fits = () => estimateHeight(b, b.w! * g.colW + (b.w! - 1) * g.gap, t) <= (b.h! * g.rowH + (b.h! - 1) * g.gap) * 1.04;
+  const fits = () => estimateHeight(b, b.w! * g.colW + (b.w! - 1) * g.gap, t) <= (b.h! * g.rowH + (b.h! - 1) * g.gap) * 1.02;
   while (!fits() && b.row! + b.h! - 1 < GRID_ROWS && freeAt(blocks, b, { ...rectOf(b), r1: b.row! + b.h! })) { b.h!++; grew = true; }
+  // Surfaces (cards, stats) keep their width: widening one card makes a row of siblings uneven.
+  if (SURFACES.has(b.type as BlockType) || b.type === "stat") return grew;
   let guard = 0;
   while (!fits() && guard++ < GRID_COLS) {
     const r = rectOf(b);
@@ -541,7 +571,7 @@ export function repairGeometry(blocks: Block[], t: DesignTokens, density: string
     if (!adjustable) return;
     const label = `blocks[${i}] ${type}`;
     const need = () => estimateHeight(b, dims(b).width, t);
-    const overflow = () => need() > dims(b).height * 1.04 || (type === "stat" && statWidth(b, t) > dims(b).width);
+    const overflow = () => need() > dims(b).height * 1.02 || (type === "stat" && statWidth(b, t) > dims(b).width);
     if (!overflow()) return;
     const actions: string[] = [];
     const shrinkAll = (toFloor: boolean) => {
@@ -587,8 +617,14 @@ export function freeformGuide(): string {
     return `- ${t}${fields ? ` {${fields}}` : ""}${s.variants ? ` variant: ${s.variants.join("|")}` : ""}${s.defaultSize ? ` (default size ${s.defaultSize})` : ""}. ${s.desc}`;
   };
   return `Canvas: ${GRID_COLS} columns x ${GRID_ROWS} rows (16:9). At default margins one column is about 119px wide and one row about 86px tall; a full-width title row is cols 1-12.
-Slide: {id, layout:"freeform", blocks: Block[] (max ${MAX_BLOCKS}), background?, density?, notes?}. The slide needs no title/eyebrow fields: write them as heading/text blocks. Put a short descriptive heading in the first block so the outline reads well.
-Every top-level block needs placement: col (1-${GRID_COLS}), row (1-${GRID_ROWS}), w (1-${GRID_COLS}), h (1-${GRID_ROWS}); col+w-1 <= ${GRID_COLS} and row+h-1 <= ${GRID_ROWS}. Blocks inside a card flow in order and take no placement.
+Slide: {id, layout:"freeform", arrange?, blocks: Block[] (max ${MAX_BLOCKS}), background?, density?, notes?}. The slide needs no title/eyebrow fields: write them as heading/text blocks. Put a short descriptive heading in the first block so the outline reads well.
+COMPOSITION (preferred, hard to get wrong): set the slide field arrange to "hero" | "split" | "cards" | "bento" and list the blocks in reading order WITHOUT col/row/w/h. The engine places them on equal columns with aligned edges and vertical centring, so the slide is balanced by construction. List heading/eyebrow/lead text blocks first, then the tiles (cards, stat, meter, diagram, chart, image, list, steps).
+  hero = headline cluster on the left (up to 9 cols) with a row of 2-3 tiles (stats, meters) under it; an image goes right; shapes are decoration. Good: eyebrow, heading, lead, 3 stats.
+  split = text cluster left (6 cols), tiles stacked on the right (6 cols): a diagram/chart/meter plus 1-2 cards. Good: heading, lead, one diagram + one callout card.
+  cards = heading across the top, then 2-6 equal cards (or meters) in one or two rows. Good: heading + 3 cards each with an icon, a heading and 1-2 lines.
+  bento = heading, then ONE big focal tile (first tile) plus 2-4 smaller tiles beside it. Good: heading + [diagram or accent card] + 2 stats.
+Only give explicit col/row/w/h (and no arrange) for a layout these cannot express; never mix placed and unplaced blocks on one slide. Placed blocks: col (1-${GRID_COLS}), row (1-${GRID_ROWS}), w (1-${GRID_COLS}), h (1-${GRID_ROWS}); col+w-1 <= ${GRID_COLS} and row+h-1 <= ${GRID_ROWS}. Blocks inside a card flow in order and take no placement.
+Balance rules for placed layouts: sibling cards share w, h, row and inner type sizes (same heading size, same text size); keep one left edge and one right edge (cols 1 and 12); text clusters and tile groups are centred vertically in the free space; never leave one half of the slide empty while the other is full.
 Common optional fields: align start|center|end (horizontal), valign start|center|end (vertical), size ${SIZES.join("|")} (type scale from the design tokens, not px), tone ${TONES.join("|")}, enter ${ENTERS.join("|")} (entrance; auto follows the deck's motion preset), order 0-40 (entrance stagger; default = block order), grow (inside a card row/column, fill remaining space), bleed (extend to the slide edge on the sides where the block touches the grid edge), layer back|front (shapes sit back by default).
 tone: text blocks use it as text colour (accent, muted, c1..c6 = chart palette). Cards, badges, buttons and shapes use it as fill (accent, inverse = contrasting panel, surface, soft = accent tint, c1..c6).
 Inline marks inside text: *accent word*, **bold**, line break with \\n. Nothing else (no HTML, no markdown links).

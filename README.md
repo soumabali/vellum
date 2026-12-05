@@ -144,6 +144,29 @@ The chat message is a short server-composed sentence ("Redesigned 8 slides.") un
 technical notes live in a collapsible "Details" under the message.
 Manual JSON edits (`PUT /document`) use the same pipeline.
 
+### Composition, balance and visuals (`src/shared/compose.ts`, `autoicon.ts`, `render/infographics.ts`)
+
+Real models place blocks badly (uneven cards, one half of the slide empty, tiny captions in big cards), so the engine
+does the composition:
+
+- **`arrange`** (`hero | split | cards | bento`): a freeform slide lists blocks in reading order with no `col/row/w/h`;
+  `arrangeBlocks` puts them on equal columns with aligned edges, steps headline type down until the stack fits and
+  centres the whole composition vertically. Explicit placement still works (and wins when both are present).
+- **`balanceBlocks`** runs after geometry repair *and at render time*, so stored decks improve without a re-run: sibling
+  cards get one width, height, row and the same inner type sizes, stacks are re-stacked to equal heights, content
+  reaches the shared right margin and a short cluster is centred against a tall one. It is conservative and idempotent.
+- **Estimator** (`estimateHeight`) uses measured average glyph widths of the bundled fonts (e.g. Instrument Serif is 30%
+  narrower than the old flat 0.5 em), so headings are no longer "grown"/shrunk for no reason; repair floors keep text
+  readable (`xl` headings, `s` body).
+- **Infographic blocks** (SVG/HTML, token-themed, no JS): `meter` (`ring | gauge | bar | bars | pictogram`) and
+  `diagram` (`flow | beforeafter | funnel | pyramid | cycle | hub | pressure | venn | matrix`). Aliases such as `funnel`,
+  `gauge` or `progress` as a block type map to them. They size their own type to the block's box.
+- **Auto icons**: `withAutoIcons` (render time, never stored) gives cards, list items, bullets, columns and stats
+  without an icon a keyword-matched registry icon (English + Indonesian), and adds an icon chip to icon-less cards.
+- **Prompt**: the model is told to prefer `arrange`, shown good/bad examples, and must give most slides a visual and
+  turn qualitative content into one ("3 forces" -> pressure diagram, "from X to Y" -> beforeafter, process -> flow...).
+  The whole-deck regenerate hint repeats this. A short bare "regenerate ulang" (typos included) means the whole deck.
+
 ### Renderer (`src/shared/render/`)
 Themed by tokens through CSS variables. Built-in SVG charts (bar, horizontal bar, line, area,
 donut) animate with CSS; stats count up; slide transitions use the Web Animations API with presets from the motion

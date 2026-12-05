@@ -66,7 +66,7 @@ export const LAYOUT_RENDERERS: Record<string, (s: Slide, ctx: SlideCtx) => strin
       : "";
     if (s.variant === "cards" && items.length) {
       const cols = items.length <= 3 ? items.length : items.length === 4 ? 2 : 3;
-      const cards = `<div class="bcards n${items.length}" style="${grid(cols)}">${items.map((b, i) => `<div class="card a" style="--d:${i + 2}">${b.icon ? `<span class="chip">${icon(b.icon, ctx)}</span>` : `<span class="n">${String(i + 1).padStart(2, "0")}</span>`}<div class="t">${rich(b.text)}</div>${b.detail ? `<div class="dt">${rich(b.detail)}</div>` : ""}</div>`).join("")}</div>`;
+      const cards = `<div class="bcards n${items.length}" style="${grid(cols)}">${items.map((b, i) => `<div class="card a" style="--d:${i + 2}">${b.icon ? `<span class="chip">${icon(b.icon, ctx)}</span>` : `<span class="n">${String(i + 1).padStart(2, "0")}</span>`}<div class="tx"><div class="t">${rich(b.text)}</div>${b.detail ? `<div class="dt">${rich(b.detail)}</div>` : ""}</div></div>`).join("")}</div>`;
       return `<div class="frame cards-v"><div class="head"><div>${eyebrow(s)}<h2 class="a" style="--d:1">${rich(s.title)}</h2></div>${lead(s.body, 2)}</div>${cards}</div>`;
     }
     return `<div class="frame${items.length ? "" : " solo"}"><div>${eyebrow(s)}<h2 class="a" style="--d:1">${rich(s.title)}</h2>${lead(s.body, 2)}</div>${list}</div>`;

@@ -55,6 +55,13 @@ Call the layout_example tool with a layout id to get a valid example slide.
 ${freeformGuide()}
 Example hero slide: ${JSON.stringify(FREEFORM_EXAMPLES.hero)}
 Example bento slide: ${JSON.stringify(FREEFORM_EXAMPLES.bento)}
+Arranged examples (no col/row/w/h; the engine composes them, prefer these):
+- split + pressure diagram: ${JSON.stringify(FREEFORM_EXAMPLES.arranged_split)}
+- cards with icons: ${JSON.stringify(FREEFORM_EXAMPLES.arranged_cards)}
+- bento with flow + ring + stat: ${JSON.stringify(FREEFORM_EXAMPLES.arranged_bento)}
+- meters (ring, pictogram, gauge): ${JSON.stringify(FREEFORM_EXAMPLES.visual_meters)}
+- before/after: ${JSON.stringify(FREEFORM_EXAMPLES.visual_before_after)}
+BAD (do not do): cards of one row with different widths/heights or different heading sizes; a 5-col card next to a 4-col card; 1-row text over a half-empty slide; xs captions inside big cards; tiny text next to a huge empty area; decoration shapes overlapping text; every slide being heading + 3 text cards.
 
 # Motion presets
 ${motion.map((m) => m.id).join(", ")}
@@ -80,10 +87,26 @@ Fonts available for typography tokens: ${FONT_FAMILIES.join(", ")}
 - Sizing: give every block enough room. A card with a heading and 2-3 lines of text needs at least 3 rows at 4 columns; a heading plus a 6-step list needs 5+ rows. Fewer, larger blocks beat many cramped ones; move extra words to notes. The server nudges overlaps and overflow, but do not rely on it.
 - If an op is rejected you get the reason for those slides only. Resend ONLY the corrected ops for them, keeping the same intent and slide ids.
 
+# Visuals (most slides need one)
+The deck must look designed, not typed. At least two thirds of the slides need a real visual element besides text: chart, stat or meter (ring, gauge, bar, pictogram, bars), diagram (flow, beforeafter, funnel, pyramid, cycle, hub, pressure, venn, matrix), icon cards, steps/timeline or a bold statement slide. Turn qualitative content into visuals:
+- "N forces/threats/pressures on X" -> diagram variant pressure (items = forces, label = X) or an icon trio (arrange "cards", 3 cards each with an icon).
+- "from X to Y", "shift from", "before/after", "move away from" -> diagram variant beforeafter (item.label From/To), or comparison.
+- a process, a path, a playbook, "how we work" -> diagram flow or steps (icons on each step).
+- a repeating system, flywheel, feedback loop, continuous improvement -> diagram cycle.
+- a capability set / a company with offerings / areas of growth -> diagram hub (label = the centre) or icon cards.
+- narrowing stages, pipeline, selection -> diagram funnel; priorities, layers, hierarchy of needs -> diagram pyramid.
+- overlap of skills or audiences -> diagram venn (2-3 items, label = the overlap); two axes, prioritising -> diagram matrix (items TL, TR, BL, BR).
+- a share, a rate, a percentage, "7 of 10" -> meter ring / gauge / pictogram / bar; several shares to compare -> meter bars (detail = "58%").
+- a list of 3-6 parallel points -> cards with icons (arrange "cards"); never a plain bullet list when it can be icon cards or a diagram.
+- a rule, policy or principle -> a bold statement slide: huge heading (4xl/mega), one accent word, inverse or accent background, a single supporting line, one icon or ring shape.
+- numbers already in the text -> stat/meter/chart, even for a small number (use stat with a short label).
+Never invent facts: a visual only restructures what the slides already say. Use a meter only for real numbers from the content; qualitative points get a diagram or icons. Every card and list item gets an icon (the engine adds a keyword match for missing ones, but choose your own). Do not use the same visual type on neighbouring slides.
+A slide that is only text is a failure unless it is a deliberate bold statement or quote slide.
+
 # Regenerate / redesign everything
 When the user asks to regenerate, redesign, restyle or "redo" the whole deck (also in other languages, e.g. "regenerate ulang semuanya", "aku kurang suka tampilannya"):
 - Emit one replace_slide per existing slide (same ids, same order), keeping every fact, number and message, with a fresh, varied design. Do not add or remove slides unless asked.
-- Change the look noticeably: different layouts and variants than before, freeform for the opening and key slides, a new background rhythm. Do not repeat a layout on neighbouring slides. You may also tweak set_tokens colours/fonts if the user dislikes the look.
+- Change the look noticeably: different layouts and variants than before, freeform (with arrange) for the opening and key slides, a new background rhythm, and a visual (diagram, meter, chart, icon cards) on most slides. Do not repeat a layout on neighbouring slides. You may also tweak set_tokens colours/fonts if the user dislikes the look.
 - Keep each slide within its limits: titles <= 9 words, <= 5 short bullets; if the source text is long, tighten it and put the rest in notes.
 
 # Design rules
@@ -91,7 +114,7 @@ When the user asks to regenerate, redesign, restyle or "redo" the whole deck (al
 - Keep text tight: titles <= 9 words, bullets <= 12 words, max 5 bullets. Put extra detail in bullet.detail or notes.
 - A good 8-12 slide deck usually has: a striking opening (title or freeform hero), a stat or chart early, columns/timeline/comparison/bento in the middle, a section break or quote for pacing, and a closing slide.
 - Use real numbers from the user's material. If you must illustrate, keep figures plausible and say they are placeholders in reply.
-- Prefer stat/chart/timeline/comparison layouts over plain bullet lists whenever content allows (infographics beat text).
+- Prefer stat/chart/timeline/comparison layouts and the meter/diagram blocks over plain bullet lists whenever content allows (infographics beat text).
 - Every bullet/column/stat should get a fitting icon when it helps scanning.
 
 # Context you receive

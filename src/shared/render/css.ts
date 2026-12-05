@@ -286,7 +286,10 @@ function layoutCss(_accentDark: boolean) {
 .l-content.cards-v h2,.l-content .cards-v h2{max-width:18ch}
 .l-content .frame.cards-v{display:flex;flex-direction:column;align-items:stretch}
 .l-content .cards-v .head .lead{margin:0;max-width:30ch;font-size:var(--fs-b)}
-.bcards{display:grid;gap:var(--gap);flex:1;align-content:stretch}
+.l-content .frame.cards-v{height:100%;min-height:0}
+.bcards{display:grid;gap:var(--gap);flex:1;min-height:0;grid-auto-rows:minmax(0,1fr);align-content:stretch}
+.bcards.n5 .card,.bcards.n6 .card{flex-direction:row;align-items:center;gap:16px;justify-content:flex-start}.bcards.n5 .chip,.bcards.n6 .chip,.bcards.n5 .n,.bcards.n6 .n{margin:0;flex:none}.bcards .tx{display:flex;flex-direction:column;gap:inherit;min-width:0}.bcards.n5 .t,.bcards.n6 .t{font-size:var(--fs-b)}.bcards.n5 .dt,.bcards.n6 .dt{font-size:var(--fs-xs)}
+.bcards .card{min-height:0}
 .bcards .card{display:flex;flex-direction:column;gap:18px;justify-content:flex-end}
 .bcards .card .chip{margin-bottom:auto}
 .bcards .card .n{margin-bottom:auto;font-family:var(--font-h);font-size:var(--fs-h2);color:var(--accent);line-height:1}
@@ -312,7 +315,7 @@ function layoutCss(_accentDark: boolean) {
 .v-split.l-comparison .vs{position:absolute;left:0;right:0;top:0;bottom:0;margin:0;gap:0;z-index:0;order:0}
 .v-split.l-comparison .eyebrow,.v-split.l-comparison h2,.v-split.l-comparison .verdict{position:relative;z-index:2;max-width:46%}
 .v-split.l-comparison h2{font-size:var(--fs-h1);margin-bottom:var(--gap)}
-.v-split.l-comparison .vs .card{border-radius:0;border:0;padding:var(--m);background:none;justify-content:flex-end;display:flex;flex-direction:column;box-shadow:none}
+.v-split.l-comparison .vs .card{border-radius:0;border:0;padding:var(--m);padding-top:calc(var(--m) + 400px);background:none;justify-content:flex-start;display:flex;flex-direction:column;box-shadow:none}
 .v-split.l-comparison .vs .card h3{margin-bottom:calc(var(--gap) * .7)}
 .v-split.l-comparison .vs .card:last-of-type{background:var(--ink);--text:var(--paper);--bg-solid:var(--ink);--muted:color-mix(in srgb,var(--paper) 70%,transparent);--line:color-mix(in srgb,var(--paper) 20%,transparent);color:var(--paper)}
 .v-split.l-comparison .vs .card:last-of-type li .ic{color:var(--k-accent)}

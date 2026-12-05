@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { SlideSchema, SlideShape, DocumentSchema, type PresentationDocument, type Slide } from "./document";
 import { repairGeometry, repairSlide, simplifySlide } from "./freeform";
+import { arrangeBlocks, balanceBlocks } from "./compose";
 import { DesignTokensSchema, deepMerge, type DesignTokens } from "./tokens";
 
 /**
@@ -127,8 +128,10 @@ export function buildValidSlide(raw: unknown, label: string, tokens: DesignToken
   const slide = parsed.data;
   if (slide.layout === "freeform" && slide.blocks) {
     const errors: string[] = [];
-    const blocks = repairGeometry(slide.blocks, tokens, slide.density, notes, errors);
+    const arranged = arrangeBlocks(slide.blocks, slide.arrange, tokens, slide.density, notes);
+    let blocks = repairGeometry(arranged, tokens, slide.density, notes, errors);
     if (errors.length) throw new PatchError(`${label}: ${errors.slice(0, 6).join("; ")}`);
+    if (!slide.arrange) blocks = balanceBlocks(blocks, notes);
     return { ...slide, blocks };
   }
   return slide;

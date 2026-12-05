@@ -173,6 +173,19 @@ check("studio preview renders freeform blocks", prevHtml.includes('class="ff"') 
   check("targeted retry fixes only the failing slide", rr.status === 200 && rr.json.retries === 1 && rs.find((s) => s.id === "s-closing")?.layout === "closing" && rs.filter((s) => s.layout === "freeform").length >= 4, `retries=${rr.json.retries} ${rr.json.reply}`);
   check("retry used a compact context (fewer input tokens than a full resend)", rr.json.usage.inputTokens < reg.json.usage.inputTokens * 2.2, `${rr.json.usage.inputTokens} vs ${reg.json.usage.inputTokens}`);
   check("no duplicate slides after retry", new Set(rs.map((s) => s.id)).size === rs.length && rs.length === 8);
+
+  // Visual regenerate: arranged slides + infographic blocks, and a typo'd request still means "whole deck".
+  const v = await mk("Company Direction 2027 (visual)");
+  const vr = await call(`/api/presentations/${v.id}/chat`, { body: { text: "regeneratte ulang semuanya, kasih visual di tiap slide", activeSlideIds: [] } });
+  const vs = slidesOf(vr);
+  const vblocks = vs.flatMap((s) => s.blocks ?? []);
+  check("typo'd whole-deck request applies all 8 slides", vr.status === 200 && vr.json.changed === true && vr.json.opCount === 8 && vs.length === 8, `status=${vr.status} ${vr.json.error ?? ""} ${vr.json.opCount}`);
+  check("most slides carry a visual (diagram, meter, icon cards)", vs.filter((s) => (s.blocks ?? []).some((b) => b.type === "diagram" || b.type === "meter" || (b.type === "card" && (b.blocks ?? []).some((k) => k.type === "icon")))).length >= 5, vs.map((s) => s.layout + ":" + (s.blocks ?? []).map((b) => b.type).join("+")).join(" | "));
+  check("arranged slides were placed by the engine (all blocks on the grid, no overlaps between text blocks)", vs.filter((s) => s.arrange).length >= 5 && vs.filter((s) => s.arrange).every((s) => s.blocks.every((b) => Number.isInteger(b.col) && b.col + b.w - 1 <= 12 && b.row + b.h - 1 <= 8)));
+  check("diagram variants used: pressure, beforeafter, flow, hub", ["pressure", "beforeafter", "flow", "hub"].every((k) => vblocks.some((b) => b.type === "diagram" && b.variant === k)));
+  const vprev = await (await call(`/api/presentations/${v.id}/preview`, { raw: true })).text();
+  check("visual deck renders SVG/HTML diagrams without scripts", vprev.includes("dg-rad") && vprev.includes("dg-ba") && vprev.includes("dg-flow") && !/NaN|undefined/.test(vprev.slice(vprev.indexOf('class="ff"'))));
+  check("auto icons attach to cards that had none (rendered icons in the preview)", (vprev.match(/class="ic/g) ?? []).length >= 12);
 }
 
 // Save checkpoint

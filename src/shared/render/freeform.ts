@@ -4,6 +4,8 @@ import { isDark, type DesignTokens } from "../tokens";
 import { esc, rich, safeUrl } from "./util";
 import { svgChart } from "./charts";
 import { countAttr, icon, type SlideCtx } from "./layouts";
+import { balanceBlocks } from "../compose";
+import { INFOGRAPHIC_CSS, renderDiagram, renderMeter } from "./infographics";
 
 type AnyBlock = Block | LeafBlock;
 const GAP_PX = { none: 0, s: 12, m: 22, l: 36 } as const;
@@ -109,6 +111,8 @@ function inner(b: AnyBlock, env: Env, dims: Dims, inCard: boolean, tone: string)
     case "divider": return `<div class="dv v-${v ?? "line"} dir-${b.direction ?? "row"}"></div>`;
     case "spacer": return `<div class="sp"></div>`;
     case "shape": return shapeHtml(b, `fs${ctx.index}-${env.uid++}`);
+    case "meter": return renderMeter(b, dims, t, ctx);
+    case "diagram": return renderDiagram(b, dims, t, ctx);
     case "steps": {
       const items = b.items ?? [];
       const dir = b.direction ?? "row";
@@ -131,8 +135,8 @@ function enterOf(b: AnyBlock, env: Env, _d: number) {
   return e === "auto" ? (b.type === "shape" ? "fade" : env.ctx.enter) : e;
 }
 
-const TEXTY = new Set(["heading", "text", "list", "quote", "stat", "icon", "badge", "button", "steps"]);
-const DEFAULT_TONE: Record<string, string> = { stat: "accent", icon: "accent", badge: "accent", button: "accent", shape: "accent" };
+const TEXTY = new Set(["heading", "text", "list", "quote", "stat", "icon", "badge", "button", "steps", "meter", "diagram"]);
+const DEFAULT_TONE: Record<string, string> = { meter: "accent", diagram: "accent", stat: "accent", icon: "accent", badge: "accent", button: "accent", shape: "accent" };
 
 function wrap(b: AnyBlock, env: Env, dims: Dims, inCard = false): string {
   const type = b.type;
@@ -149,6 +153,8 @@ function wrap(b: AnyBlock, env: Env, dims: Dims, inCard = false): string {
   }
   if (b.align) cls.push(`al-${b.align}`);
   if (b.valign) cls.push(`va-${b.valign}`);
+  else if (type === "card") cls.push("va-center");
+  else if (type === "badge" || (type === "text" && variant === "eyebrow")) cls.push("va-end");
   if (b.grow) cls.push("grow");
   if (TEXTY.has(type) || type === "image") cls.push(`sz-${b.size ?? BLOCK_SPECS[type].defaultSize ?? "m"}`);
   else if (type === "spacer") cls.push(`sz-${b.size ?? "m"}`);
@@ -173,7 +179,8 @@ function wrap(b: AnyBlock, env: Env, dims: Dims, inCard = false): string {
 }
 
 export function renderFreeform(s: Slide, ctx: SlideCtx): string {
-  const blocks = s.blocks ?? [];
+  // stored slides are rebalanced at render time too, so older decks benefit without a re-run
+  const blocks = s.arrange ? (s.blocks ?? []) : balanceBlocks(s.blocks ?? []);
   const m = gridMetrics(ctx.t, s.density);
   // stagger in reading order (row, then column); shapes arrive first
   const sorted = blocks.map((b, i) => ({ b, i })).sort((a, c) => (a.b.row ?? 1) - (c.b.row ?? 1) || (a.b.col ?? 1) - (c.b.col ?? 1) || a.i - c.i);
@@ -199,6 +206,9 @@ export function toneVars(t: DesignTokens): string {
 }
 
 export function freeformCss(t: DesignTokens): string {
+  return freeformBase(t) + INFOGRAPHIC_CSS;
+}
+function freeformBase(t: DesignTokens): string {
   return `
 /* freeform: 12x8 grid canvas */
 .ff{position:absolute;inset:var(--m);display:grid;grid-template-columns:repeat(${GRID_COLS},minmax(0,1fr));grid-template-rows:repeat(${GRID_ROWS},minmax(0,1fr));gap:var(--ffg)}

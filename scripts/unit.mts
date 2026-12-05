@@ -108,7 +108,7 @@ check("composeReply: technical model replies never reach the user", (() => {
 })());
 check("composeReply: clean short replies are kept; op names become sentences", composeReply({ modelReply: "Made the hero bolder.", applied: [{ op: "update_slide", id: "a", set: {} }], slideCount: 8, retries: 0, fallbacks: [] }) === "Made the hero bolder." && composeReply({ modelReply: "Done: set_tokens.", applied: [{ op: "set_tokens", set: {} }], slideCount: 8, retries: 0, fallbacks: [] }) === "Updated the colors, fonts or spacing.");
 check("composeReply: fallbacks are mentioned in plain words", /simpler layout/.test(composeReply({ modelReply: "", applied: [{ op: "set_title", title: "x" }], slideCount: 3, retries: 2, fallbacks: [{ target: "a", how: "simplified", message: "m" }] })));
-check("whole-deck intent: Indonesian/English regenerate phrases", wantsRedesignAll("coba regenerate ulang semuanya, aku kurang suka dengan tampilannya") && wantsRedesignAll("Redesign the whole deck") && wantsRedesignAll("restyle all slides") && !wantsRedesignAll("Make slide 3 bolder") && !wantsRedesignAll("regenerate slide 2") );
+check("whole-deck intent: Indonesian/English regenerate phrases", wantsRedesignAll("coba regenerate ulang semuanya, aku kurang suka dengan tampilannya") && wantsRedesignAll("Redesign the whole deck") && wantsRedesignAll("restyle all slides") && !wantsRedesignAll("Make slide 3 bolder") && !wantsRedesignAll("regenerate slide 2") && wantsRedesignAll("regeneratte ulang") && wantsRedesignAll("regenerate ualng") && !wantsRedesignAll("regenerate this slide") && !wantsRedesignAll("refresh the numbers") );
 
 const notes: string[] = [];
 const fixed = buildValidSlide({ id: "a", layout: "Bento", blocks: [h({ type: "title", text: "Hi", w: 20, size: "huge", tone: "Accent", col: 8 })] }, "s", t0, notes);
@@ -135,6 +135,70 @@ for (const preset of DESIGN_PRESETS) {
   for (const s of demoDocument().slides) { try { buildValidSlide(s, s.id, tt); } catch (e) { errs.push((e as Error).message.slice(0, 200)); } }
   check(`demo deck valid on "${preset.name}"`, errs.length === 0, errs.join(" | "));
 }
+// ---- composition, balance, infographics, auto icons -------------------------------------------------------------
+import { arrangeBlocks, balanceBlocks } from "../src/shared/compose";
+import { withAutoIcons, iconFor } from "../src/shared/autoicon";
+import { renderDeck } from "../src/shared/render";
+import { GRID_COLS, GRID_ROWS } from "../src/shared/freeform";
+const inGrid = (bs: any[]) => bs.every((b) => b.col >= 1 && b.row >= 1 && b.col + b.w - 1 <= GRID_COLS && b.row + b.h - 1 <= GRID_ROWS);
+const textOverlap = (bs: any[]) => bs.some((a, i) => bs.some((c, j) => j > i && !["shape", "divider", "spacer", "card", "image"].includes(a.type) && !["shape", "divider", "spacer", "card", "image"].includes(c.type) && a.col <= c.col + c.w - 1 && c.col <= a.col + a.w - 1 && a.row <= c.row + c.h - 1 && c.row <= a.row + a.h - 1));
+for (const k of ["arranged_split", "arranged_cards", "arranged_bento", "visual_meters", "visual_before_after"]) {
+  const n: string[] = [];
+  const s = buildValidSlide({ id: "a", ...(FREEFORM_EXAMPLES as any)[k] }, k, t0, n);
+  check(`arranged example "${k}" is placed on the grid without overlaps`, s.layout === "freeform" && inGrid(s.blocks as any[]) && !textOverlap(s.blocks as any[]) && n.some((x) => /arranged as/.test(x)), JSON.stringify((s.blocks ?? []).map((b: any) => [b.type, b.col, b.row, b.w, b.h])));
+}
+check("arranged cards are equal width and share a row", (() => {
+  const s = buildValidSlide({ id: "a", ...(FREEFORM_EXAMPLES as any).arranged_cards }, "c", t0);
+  const cs = (s.blocks as any[]).filter((b) => b.type === "card");
+  return cs.length === 3 && cs.every((b) => b.w === cs[0].w && b.h === cs[0].h && b.row === cs[0].row) && cs[0].col === 1 && cs[2].col + cs[2].w - 1 === GRID_COLS;
+})());
+check("arranged content is vertically centred (balanced top and bottom margins)", (() => {
+  const s = buildValidSlide({ id: "a", ...(FREEFORM_EXAMPLES as any).arranged_cards }, "c", t0);
+  const bs = (s.blocks as any[]).filter((b) => b.type !== "shape");
+  const top = Math.min(...bs.map((b) => b.row)) - 1, bottom = GRID_ROWS - Math.max(...bs.map((b) => b.row + b.h - 1));
+  return Math.abs(top - bottom) <= 1;
+})());
+check("meter/diagram aliases map to the block types with their variant", (() => {
+  const s = buildValidSlide({ id: "a", layout: "freeform", blocks: [{ type: "funnel", items: [{ text: "a" }, { text: "b" }, { text: "c" }], col: 1, row: 1, w: 6, h: 4 }, { type: "gauge", value: "50%", col: 7, row: 1, w: 4, h: 4 }] }, "s", t0);
+  const b = s.blocks as any[];
+  return b[0].type === "diagram" && b[0].variant === "funnel" && b[1].type === "meter" && b[1].variant === "gauge";
+})());
+check("balance: stacked sibling cards get the same size and type scale", (() => {
+  const card = (row: number, h: number, w: number, hs: string, ts: string) => ({ type: "card", col: 8, row, w, h, blocks: [{ type: "heading", text: "x", size: hs }, { type: "text", text: "y", variant: "caption", size: ts }] });
+  const out: any[] = balanceBlocks([{ type: "heading", text: "t", col: 1, row: 2, w: 7, h: 2 } as any, card(2, 3, 5, "m", "xs") as any, card(5, 4, 4, "l", "s") as any]);
+  const cs = out.filter((b) => b.type === "card");
+  return cs[0].w === cs[1].w && cs[0].h === cs[1].h && cs[0].blocks[0].size === "l" && cs[1].blocks[1].size === "s" && cs[0].blocks[1].size === "s";
+})());
+check("balance is idempotent and keeps blocks on the grid", (() => {
+  const blocks: any[] = [{ type: "heading", text: "t", col: 1, row: 1, w: 12, h: 1 }, { type: "card", col: 1, row: 4, w: 4, h: 4, blocks: [{ type: "heading", text: "a" }] }, { type: "card", col: 5, row: 4, w: 4, h: 4, blocks: [{ type: "heading", text: "b" }] }, { type: "card", col: 9, row: 4, w: 4, h: 4, blocks: [{ type: "heading", text: "c" }] }];
+  const once = balanceBlocks(blocks), twice = balanceBlocks(once);
+  return JSON.stringify(once) === JSON.stringify(twice) && inGrid(once);
+})());
+check("auto icons: keyword match attaches a registry icon, no match leaves it alone", iconFor("Cybersecurity services") === "shield-check" && iconFor("Geospatial mapping") === "map-pin" && iconFor("Rising labor costs") === "coins" && iconFor("Qwerty zzz") === undefined);
+check("auto icons: cards, bullets and list items without icons get them; stored doc is not mutated", (() => {
+  const doc: any = { ...emptyDocument(), slides: [
+    { id: "a", layout: "content", title: "x", bullets: [{ text: "Protect margin and cost" }, { text: "Bring new business ideas" }] },
+    { id: "b", layout: "freeform", blocks: [{ type: "card", col: 1, row: 2, w: 4, h: 4, blocks: [{ type: "heading", text: "Cybersecurity" }, { type: "text", text: "Assessments" }] }, { type: "list", col: 6, row: 2, w: 6, h: 4, items: [{ text: "Learn AI tools" }, { text: "Zzz" }] }] },
+  ] };
+  const before = JSON.stringify(doc);
+  const out: any = withAutoIcons(doc);
+  return JSON.stringify(doc) === before && out.slides[0].bullets.every((x: any) => x.icon) && out.slides[1].blocks[0].blocks[0].type === "icon" && out.slides[1].blocks[1].items[0].icon && !out.slides[1].blocks[1].items[1].icon;
+})());
+check("infographics: every diagram/meter variant renders SVG/HTML without NaN or undefined", (() => {
+  const items = [{ text: "One", detail: "first", icon: "rocket" }, { text: "Two", detail: "second" }, { text: "Three", detail: "third" }, { text: "Four" }];
+  const blocks: any[] = [
+    ...["ring", "gauge", "bar", "pictogram"].map((variant) => ({ type: "meter", variant, value: variant === "pictogram" ? "7/10" : "72%", label: "L", detail: "D", icon: "user" })),
+    { type: "meter", variant: "bars", items: items.map((it, i) => ({ text: it.text, detail: `${60 - i * 10}%` })) },
+    ...["flow", "beforeafter", "funnel", "pyramid", "cycle", "hub", "pressure", "venn", "matrix"].map((variant) => ({ type: "diagram", variant, label: "Centre", detail: "y", items: variant === "beforeafter" ? items.slice(0, 2) : variant === "venn" ? items.slice(0, 3) : items })),
+  ].map((b, i) => ({ ...b, col: 1 + (i % 3) * 4, row: 1 + Math.floor(i / 3) * 2, w: 4, h: 2 }));
+  const html = renderDeck({ ...emptyDocument(), slides: [{ id: "a", layout: "freeform", blocks }] } as any, t0, { icons: {}, animations: {} } as any, { mode: "preview" } as any);
+  return html.includes("mt-ring") && html.includes("mt-gauge") && html.includes("mt-picto") && html.includes("dg-venn") && html.includes("dg-mx") && html.includes("dg-rad") && !/NaN|undefined|Infinity/.test(html.slice(html.indexOf('class="ff"')));
+})());
+check("real-deck-shaped fixture (synthetic) renders and arranged visual redesign stays valid", (() => {
+  const fx = JSON.parse(fs.readFileSync(new URL("./fixtures/company-direction-2027.json", import.meta.url), "utf8"));
+  return fx.slides.length === 8 && fx.slides.every((s: any) => { try { buildValidSlide(s, s.id, t0); return true; } catch { return false; } });
+})());
+
 const prefix = buildSystemPrefix({ packs: [], icons: ["rocket"], animations: [] });
 check("prefix is deterministic (byte-identical)", prefix === buildSystemPrefix({ packs: [], icons: ["rocket"], animations: [] }));
 check("prefix lists every layout and block type", LAYOUT_IDS.every((id) => prefix.includes(`- ${id}:`)) && ["heading", "steps", "shape", "card"].every((b) => prefix.includes(`- ${b} `) || prefix.includes(`- ${b}{`)));

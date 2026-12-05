@@ -2,6 +2,7 @@ import { z } from "zod";
 import layoutsRegistry from "./registry/layouts.json";
 import { BulletSchema, ChartSchema, ColumnSchema, SideSchema, StatSchema, str } from "./primitives";
 import { BlockSchema, MAX_BLOCKS, blockSummary, checkBlocks } from "./freeform";
+import { ARRANGEMENTS } from "./compose";
 
 export { BulletSchema, ChartSchema, ColumnSchema, SideSchema, StatSchema };
 
@@ -42,6 +43,7 @@ export const SlideShape = z.object({
   density: z.enum(DENSITIES).optional(), // slide padding/gap
   cards: z.enum(CARD_STYLES).optional(), // card/stat surface style for this slide
   blocks: z.array(BlockSchema).max(MAX_BLOCKS).optional(), // freeform layout only
+  arrange: z.enum(ARRANGEMENTS).optional(), // freeform only: the engine places blocks that have no col/row/w/h
   transition: z.string().optional(),
   notes: str(2000).optional(),
 });

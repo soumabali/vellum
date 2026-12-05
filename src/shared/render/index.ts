@@ -7,6 +7,7 @@ import { renderFreeform } from "./freeform";
 import { gridMetrics, type Block } from "../freeform";
 import { esc, plain, safeUrl } from "./util";
 import { viewerScript } from "./viewer";
+import { withAutoIcons } from "../autoicon";
 
 export type { RenderAssets, ResolvedIcon } from "./layouts";
 export type MotionConfig = { in: Record<string, string | number>[]; out: Record<string, string | number>[]; enter?: string };
@@ -15,7 +16,8 @@ export type MotionConfig = { in: Record<string, string | number>[]; out: Record<
 export const BUILTIN_ICON_REFS = ["trend-up", "trend-down", "minus", "check-circle", "x-circle", "circle", "arrow-right", "sparkle"];
 
 /** Every asset reference in a document; the server resolves these before rendering. */
-export function collectAssetRefs(doc: PresentationDocument): string[] {
+export function collectAssetRefs(source: PresentationDocument): string[] {
+  const doc = withAutoIcons(source);
   const refs = new Set<string>(BUILTIN_ICON_REFS);
   for (const s of doc.slides) {
     s.bullets?.forEach((b) => b.icon && refs.add(b.icon));
@@ -53,7 +55,8 @@ function slideBg(s: Slide, t: DesignTokens) {
   return "default";
 }
 
-export function renderDeck(doc: PresentationDocument, t: DesignTokens, assets: RenderAssets, opts: RenderOptions): string {
+export function renderDeck(source: PresentationDocument, t: DesignTokens, assets: RenderAssets, opts: RenderOptions): string {
+  const doc = withAutoIcons(source);
   const base = opts.assetBase ?? "";
   let sectionNo = 0;
   const total = doc.slides.length;

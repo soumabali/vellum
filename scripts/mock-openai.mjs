@@ -101,6 +101,61 @@ function redesign(focus, request, retryOf) {
   return { reply: "Corrected unsupported layout to `two_column`.", ops: slides.map((slide) => ({ op: "replace_slide", id: slide.id, slide })) };
 }
 
+// Whole-deck redesign as a model that follows the visual + arrange guidance would answer it (same synthetic deck).
+function visualRedesign(focus) {
+  const by = (id) => focus.find((s) => s.id === id) ?? {};
+  const ids = ["s-title", "s-forces", "s-capability", "s-fde", "s-office", "s-expansion", "s-expect", "s-closing"];
+  const at = (i) => focus[i] ?? {};
+  const short = (s, n = 70) => (s && s.length > n ? s.slice(0, n - 1).replace(/[ ,.;:]+\S*$/, "") + "..." : s);
+  const f = at(1), c = at(2), d = at(3), o = at(4), e = at(5), x = at(6);
+  const forceIcons = ["coins", "robot", "trend-up"];
+  const habitIcons = ["target", "lightbulb", "buildings", "megaphone", "coins", "users-three"];
+  const slides = [
+    { id: at(0).id ?? "s-title", layout: "freeform", arrange: "hero", background: "aurora", density: "airy", blocks: [
+      { type: "shape", shape: "blob", tone: "accent", opacity: 0.28, layer: "back", col: 9, row: 2, w: 5, h: 6, bleed: true },
+      { type: "text", variant: "eyebrow", text: at(0).eyebrow },
+      { type: "heading", text: "Adapt, expand, become *more capable*", size: "4xl" },
+      { type: "text", variant: "lead", text: short(at(0).subtitle, 110) },
+    ] },
+    { id: at(1).id ?? "s-forces", layout: "freeform", arrange: "split", blocks: [
+      { type: "text", variant: "eyebrow", text: f.eyebrow },
+      { type: "heading", text: "Three forces are *pressuring* our model", size: "3xl" },
+      { type: "text", variant: "lead", text: short(f.body, 120) },
+      { type: "diagram", variant: "pressure", label: "Headcount model", items: (f.columns ?? []).map((col, i) => ({ text: short(col.title, 34), icon: forceIcons[i] })) },
+    ] },
+    { id: at(2).id ?? "s-capability", layout: "freeform", arrange: "split", background: "surface", blocks: [
+      { type: "text", variant: "eyebrow", text: c.eyebrow },
+      { type: "heading", text: "Shift from headcount to *capability*", size: "3xl" },
+      { type: "text", variant: "lead", text: short(c.body, 120) },
+      { type: "diagram", variant: "beforeafter", items: (c.columns ?? []).map((col, i) => ({ text: col.title.replace(/^(From|To) /, "").replace(/^./, (m) => m.toUpperCase()), detail: short((col.bullets ?? []).join(", "), 60), label: i ? "To" : "From" })) },
+    ] },
+    { id: at(3).id ?? "s-fde", layout: "freeform", arrange: "split", background: "default", blocks: [
+      { type: "text", variant: "eyebrow", text: d.eyebrow },
+      { type: "heading", text: "Build engineers who *own outcomes*", size: "3xl" },
+      { type: "text", variant: "lead", text: short(d.body, 120) },
+      { type: "diagram", variant: "flow", direction: "column", items: (d.bullets ?? []).slice(0, 4).map((b, i) => ({ text: short(b.text, 48), icon: ["users-three", "code", "chart-bar", "rocket"][i] })) },
+    ] },
+    { id: at(4).id ?? "s-office", layout: "freeform", arrange: "split", background: "inverse", blocks: [
+      { type: "text", variant: "eyebrow", text: o.eyebrow },
+      { type: "heading", text: "2027 moves toward *office-based* work", size: "3xl" },
+      { type: "text", variant: "lead", text: short(o.comparison?.verdict, 120) },
+      { type: "diagram", variant: "beforeafter", items: [{ text: "Work from home", detail: short(o.comparison?.left?.points?.[0], 50), label: "Until 2026" }, { text: "Office-based", detail: short(o.comparison?.right?.points?.[0], 50), label: "From 2027" }] },
+    ] },
+    { id: at(5).id ?? "s-expansion", layout: "freeform", arrange: "split", background: "default", blocks: [
+      { type: "text", variant: "eyebrow", text: e.eyebrow },
+      { type: "heading", text: "Explore growth beyond *core services*", size: "3xl" },
+      { type: "text", variant: "lead", text: "Three adjacent bets built on clients and skills we already have." },
+      { type: "diagram", variant: "hub", label: "Our core", items: (e.columns ?? []).map((col, i) => ({ text: col.title.replace(" · GEO", ""), icon: ["shield-check", "map-pin", "sparkle"][i] })) },
+    ] },
+    { id: at(6).id ?? "s-expect", layout: "freeform", arrange: "cards", background: "surface", blocks: [
+      { type: "heading", text: "Everyone helps the company *grow*", size: "2xl" },
+      ...(x.bullets ?? []).slice(0, 6).map((b, i) => ({ type: "card", variant: i === 0 ? "solid" : "outline", tone: i === 0 ? "accent" : "default", blocks: [{ type: "icon", icon: habitIcons[i], variant: "chip", size: "l" }, { type: "heading", text: short(b.text, 70), size: "l" }] })),
+    ] },
+    { id: at(7).id ?? "s-closing", layout: "closing", title: "Solve real problems. Build a resilient business.", subtitle: "Thank you. Let's make 2027 the year we become more capable.", cta: { text: "Questions and discussion" }, background: "accent", align: "center" },
+  ];
+  return { reply: "Redesigned every slide around a visual: pressure diagram, before/after, flow, hub and icon cards.", ops: slides.map((slide) => ({ op: "replace_slide", id: slide.id, slide })) };
+}
+
 function plan(body) {
   const msgs = body.messages ?? body.input ?? [];
   const textOf = (m) => typeof m.content === "string" ? m.content : (m.content ?? []).map((p) => p.text ?? "").join("");
@@ -123,6 +178,10 @@ function plan(body) {
   if (empty) return { json: { reply: "I drafted an 8-slide seed pitch: problem, traction stats, revenue chart, model, use of funds, roadmap and a closing ask. Figures come from your brief.", ops: deck("Kopi Kintamani: Seed Pitch") } };
   const focusAll = JSON.parse((userText.match(/<focus_slides>(.*?)<\/focus_slides>/) ?? [, "[]"])[1]);
   const retryMsg = [...msgs].reverse().find((m) => m.role === "user" && /Everything else in your answer was applied/.test(textOf(m)));
+  if (/regen\w*.*visual/i.test(request)) {
+    const focusDeck = focusAll.length ? focusAll : JSON.parse(readFileSync(new URL("./fixtures/company-direction-2027.json", import.meta.url), "utf8")).slides;
+    return { json: visualRedesign(focusDeck) };
+  }
   if (/regenerate ulang semuanya/i.test(request)) {
     if (retryMsg && /hopeless/i.test(request)) return { json: { reply: "Fixed.", ops: [{ op: "replace_slide", id: "s-closing", slide: { id: "s-closing", layout: "freeform", title: "Solve real problems. Build a resilient business.", subtitle: "Thank you.", blocks: [{ type: "gallery", col: 1, row: 1, w: 12, h: 8 }] } }] } };
     if (retryMsg) return { json: redesign([], request, true) };

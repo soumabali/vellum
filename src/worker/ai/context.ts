@@ -22,7 +22,8 @@ const estTokens = (s: string) => Math.ceil(s.length / 3.6);
 /** Which slides get full JSON: the one being viewed + any mentioned by number or id (+ all if asked and small). */
 const WHOLE = /\b(all|every|each|whole|entire|everything|semua(?:nya)?|seluruh(?:nya)?|keseluruhan|throughout)\b/;
 const DECKWORD = /\b(slides?|deck|presentations?|presentasi|halaman|tampilan|design|desain|look|style|layout)\b/;
-const REDO = /\b(regenerate|re-?generate|redesign|re-?design|rebuild|restyle|revamp|remake|redo|rework|refresh|ulang|ganti (?:tampilan|desain))\b/;
+const REDO = /\b(re-?gen\w*|redesign|re-?design|rebuild|restyle|revamp|remake|redo|rework|refresh|u+a?l+a?ng|ulng|ganti (?:tampilan|desain))\b/;
+const STRONG_REDO = /\b(re-?gen\w*|redesign|re-?design|restyle|revamp|remake|rebuild|u+a?l+a?ng|ulng)\b/;
 /** "all slides", "whole deck", "semuanya", "regenerate everything"... in English or Indonesian. */
 export function wantsWholeDeck(lower: string) {
   return /\b(?:whole|entire) deck\b|\bthroughout\b/.test(lower) || (WHOLE.test(lower) && (DECKWORD.test(lower) || REDO.test(lower)));
@@ -30,7 +31,10 @@ export function wantsWholeDeck(lower: string) {
 /** True when the user wants every slide redesigned/regenerated. */
 export function wantsRedesignAll(text: string) {
   const lower = text.toLowerCase();
-  return REDO.test(lower) && wantsWholeDeck(lower) && !/\bslides?\s*#?\s*\d/.test(lower);
+  if (!REDO.test(lower) || /\bslides?\s*#?\s*\d/.test(lower)) return false;
+  if (wantsWholeDeck(lower)) return true;
+  // a short bare "regenerate ulang" / "redesign it" (typos included) with no slide named means the whole deck
+  return STRONG_REDO.test(lower) && lower.trim().split(/\s+/).length <= 8 && !/\b(slide|halaman|this|ini|title|judul|chart|heading)\b/.test(lower);
 }
 
 export function focusSlides(doc: PresentationDocument, activeIds: string[], userText: string) {
@@ -66,7 +70,7 @@ export function buildMessages(input: ContextInput): { messages: Msg[]; focusIds:
       input.files.length ? `<attached_files>${JSON.stringify(input.files.map((f) => ({ id: f.id, name: f.name, type: f.mime, chars: f.charCount })))}</attached_files>` : "",
     ].filter(Boolean).join("\n");
     const hint = wantsRedesignAll(input.userText) && doc.slides.length
-      ? `\n<hint>Whole-deck redesign: return one replace_slide for each of the ${doc.slides.length} slides (ids ${doc.slides.map((s) => s.id).join(", ")}), keep all content and facts, change the design noticeably and vary layouts. Keep text within limits.</hint>`
+      ? `\n<hint>Whole-deck redesign: return one replace_slide for each of the ${doc.slides.length} slides (ids ${doc.slides.map((s) => s.id).join(", ")}), keep all content and facts, change the design noticeably and vary layouts. Give most slides a visual element (diagram, meter, chart, stat, icon cards, steps) and turn qualitative lists into visuals (forces -> pressure diagram, from/to -> beforeafter, process -> flow, parallel points -> icon cards). Prefer freeform with arrange (hero|split|cards|bento) and no col/row/w/h so slides are balanced by construction. Keep text within limits.</hint>`
       : "";
     const userParts: Part[] = [{ type: "text", text: `${state}\n\n<request>${input.userText}</request>${hint}` }];
     for (const url of input.imageUrls ?? []) userParts.push({ type: "image", url });
