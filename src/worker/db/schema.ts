@@ -9,7 +9,8 @@ const timestamps = {
 };
 
 export const userRole = pgEnum("user_role", ["user", "admin"]);
-export const presentationStatus = pgEnum("presentation_status", ["draft", "public"]);
+// "deleted" is not a stored status: soft delete sets presentations.deleted_at (restore keeps the previous status).
+export const presentationStatus = pgEnum("presentation_status", ["draft", "public", "password"]);
 export const messageRole = pgEnum("message_role", ["user", "assistant", "system", "summary"]);
 // Extensible on purpose: add a value with a migration (ALTER TYPE ... ADD VALUE) when a new kind ships.
 export const assetKind = pgEnum("asset_kind", ["icon", "illustration", "chart", "animation", "pattern", "font", "sound", "image", "logo"]);
@@ -23,6 +24,7 @@ export const users = pgTable("users", {
   role: userRole("role").notNull().default("user"),
   isActive: boolean("is_active").notNull().default(true),
   emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
+  lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
   ...timestamps,
 }, (t) => [uniqueIndex("users_email_lower_uq").on(sql`lower(${t.email})`)]);
 
@@ -43,8 +45,32 @@ export const sessions = pgTable("sessions", {
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   userAgent: text("user_agent"),
+  // Impersonation sessions: userId is the viewed user, impersonatorId the admin. Always read-only, 30 minutes.
+  impersonatorId: uuid("impersonator_id").references(() => users.id, { onDelete: "cascade" }),
+  readOnly: boolean("read_only").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index("sessions_user_idx").on(t.userId)]);
+
+/** Admin actions (impersonation, role changes, disable, password resets, promotions). Append-only. */
+export const auditLog = pgTable("audit_log", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
+  actorEmail: text("actor_email").notNull().default(""),
+  action: text("action").notNull(),
+  targetUserId: uuid("target_user_id").references(() => users.id, { onDelete: "set null" }),
+  targetEmail: text("target_email").notNull().default(""),
+  targetId: text("target_id"),
+  meta: jsonb("meta").$type<Record<string, unknown>>().notNull().default({}),
+  ip: text("ip"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("audit_created_idx").on(t.createdAt)]);
+
+/** Fixed-window counters for sign-in, registration and deck-password attempts. */
+export const rateLimits = pgTable("rate_limits", {
+  key: text("key").primaryKey(),
+  count: integer("count").notNull().default(0),
+  windowStart: timestamp("window_start", { withTimezone: true }).notNull().defaultNow(),
+});
 
 // Per-user OpenAI-compatible provider settings. One row per user for now; becomes many later
 // (drop the unique index, add a "label"/"is_default") without changing the concept.
@@ -70,6 +96,9 @@ export const designSystems = pgTable("design_systems", {
   description: text("description").notNull().default(""),
   tokens: jsonb("tokens").$type<Record<string, unknown>>().notNull(),
   tokensVersion: integer("tokens_version").notNull().default(1),
+  visibility: text("visibility").notNull().default("private"), // private | global (admin promotes)
+  source: text("source").notNull().default("manual"), // manual | ingest
+  rules: jsonb("rules").$type<Record<string, unknown>>().notNull().default({}), // inferred typography/layout rules, do/don't
   ...timestamps,
 }, (t) => [index("design_systems_user_idx").on(t.userId)]);
 
@@ -104,8 +133,64 @@ export const presentations = pgTable("presentations", {
   publishedKey: text("published_key"),
   publishedRevision: integer("published_revision"),
   publishedAt: timestamp("published_at", { withTimezone: true }),
+  // Public URL is /p/{slug}; new slugs are "{name}-{shortId}". shortId is random and never changes.
+  shortId: text("short_id"),
+  description: text("description").notNull().default(""),
+  passwordHash: text("password_hash"),
+  passwordVersion: integer("password_version").notNull().default(0), // bump invalidates unlock cookies
+  deletedAt: timestamp("deleted_at", { withTimezone: true }), // soft delete (trash, 30 days)
+  sourceKind: text("source_kind").notNull().default("vellum"), // vellum | html (uploaded, served from the content origin)
+  uploadId: uuid("upload_id"),
   ...timestamps,
-}, (t) => [uniqueIndex("presentations_slug_uq").on(t.slug), index("presentations_user_idx").on(t.userId)]);
+}, (t) => [uniqueIndex("presentations_slug_uq").on(t.slug), uniqueIndex("presentations_short_id_uq").on(t.shortId), index("presentations_user_idx").on(t.userId)]);
+
+/** Old slugs keep working after a rename (301 to the current slug). */
+export const slugRedirects = pgTable("slug_redirects", {
+  slug: text("slug").primaryKey(),
+  presentationId: uuid("presentation_id").notNull().references(() => presentations.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** An uploaded HTML deck: original as-is plus extracted assets in R2 (uploads/{userId}/{id}/...). */
+export const uploads = pgTable("uploads", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  size: integer("size").notNull(),
+  originalKey: text("original_key").notNull(),
+  servedKey: text("served_key").notNull(), // index.html with data: URIs moved to assets/
+  assets: jsonb("assets").$type<{ path: string; size: number; mime: string }[]>().notNull().default([]),
+  extracted: jsonb("extracted").$type<Record<string, unknown>>().notNull().default({}), // deterministic CSS extraction (no deck text)
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("uploads_user_idx").on(t.userId)]);
+
+/** Design-system proposal from an upload; the user previews and approves before a design system is saved. */
+export const designIngests = pgTable("design_ingests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  uploadId: uuid("upload_id").notNull().references(() => uploads.id, { onDelete: "cascade" }),
+  status: text("status").notNull().default("pending"), // pending | approved | discarded
+  proposal: jsonb("proposal").$type<Record<string, unknown>>().notNull(), // { name, description, tokens, rules }
+  aiUsed: boolean("ai_used").notNull().default(false),
+  designSystemId: uuid("design_system_id").references(() => designSystems.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("ingests_user_idx").on(t.userId)]);
+
+/** One per ingest, any user: design patterns only (never deck content). Basis for a future knowledge base. */
+export const insightNotes = pgTable("insight_notes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ingestId: uuid("ingest_id").references(() => designIngests.id, { onDelete: "set null" }),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+  summary: text("summary").notNull().default(""),
+  strengths: jsonb("strengths").$type<string[]>().notNull().default([]),
+  components: jsonb("components").$type<string[]>().notNull().default([]),
+  layoutPatterns: jsonb("layout_patterns").$type<string[]>().notNull().default([]),
+  qualityScore: integer("quality_score").notNull().default(0),
+  palette: jsonb("palette").$type<string[]>().notNull().default([]),
+  fonts: jsonb("fonts").$type<string[]>().notNull().default([]),
+  source: text("source").notNull().default("heuristic"), // heuristic | ai
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("insights_created_idx").on(t.createdAt)]);
 
 export const presentationRevisions = pgTable("presentation_revisions", {
   id: uuid("id").primaryKey().defaultRandom(),
