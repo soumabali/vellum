@@ -179,7 +179,7 @@ Every push to `main`, or a manual **Actions → Deploy → Run workflow**, runs
 2. If `DATABASE_URL` and the other production secrets are set: `npm run db:setup` (Drizzle migrations + pack/layout/motion registries) against Neon
 3. `wrangler deploy`, then `wrangler secret bulk` so the Worker runtime gets `DATABASE_URL` and `APP_ENCRYPTION_KEY`
 
-If `DATABASE_URL` (or another required secret) is missing, the workflow still builds, then **skips migrate and deploy** with a clear message and leaves production unchanged. Hyperdrive is optional and not required; the Worker talks to Neon with the pooled connection string (`sslmode=require`) already stored as `DATABASE_URL`.
+If `DATABASE_URL` (or another required secret) is missing, the workflow still builds, then **skips migrate and deploy** with a clear message and leaves production unchanged. Hyperdrive is optional and not required. The Worker talks to Neon over HTTPS (`@neondatabase/serverless` + `sslmode=require` on the pooled `DATABASE_URL`). Local Postgres and an optional Hyperdrive binding still use postgres.js over TCP.
 
 ### GitHub Actions secrets
 

@@ -21,6 +21,7 @@
     "test:e2e": "node scripts/e2e.mjs"
   },
   "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.23",
     "postgres": "^4.2.0",
