@@ -42,6 +42,7 @@ export function Dialog({ title, onClose, children, wide, onSubmit, describedBy }
     const opener = document.activeElement as HTMLElement | null;
     const d = ref.current!;
     if (!d.open) d.showModal();
+    d.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     return () => { if (d.open) d.close(); opener?.focus?.(); };
   }, []);
   const Body = onSubmit ? "form" : "div";
@@ -105,4 +106,57 @@ export function useToast() {
 
 export function Empty({ icon, title, children }: { icon: IconName; title: string; children?: ReactNode }) {
   return <div className="empty"><span className="empty-icon"><Icon name={icon} size={20} /></span><h3>{title}</h3>{children}</div>;
+}
+
+/** Kit dialog instead of the browser's confirm(): `await ask({...})` resolves true/false. Cancel is focused first; Escape cancels. */
+export function useConfirm() {
+  const [req, setReq] = useState<{ title: string; body: ReactNode; confirmLabel: string; danger: boolean; resolve: (ok: boolean) => void } | null>(null);
+  const ask = (o: { title: string; body: ReactNode; confirmLabel?: string; danger?: boolean }) =>
+    new Promise<boolean>((resolve) => setReq({ title: o.title, body: o.body, confirmLabel: o.confirmLabel ?? "Confirm", danger: o.danger ?? false, resolve }));
+  const done = (ok: boolean) => { req?.resolve(ok); setReq(null); };
+  const node = req && (
+    <Dialog title={req.title} onClose={() => done(false)}>
+      <div className="muted">{req.body}</div>
+      <div className="row end">
+        <button type="button" data-autofocus onClick={() => done(false)}>Cancel</button>
+        <button type="button" className={req.danger ? "danger solid" : "primary"} onClick={() => done(true)}>{req.confirmLabel}</button>
+      </div>
+    </Dialog>
+  );
+  return { ask, node };
+}
+
+export type MenuItem = { label: string; icon: IconName; onClick?: () => void; href?: string; download?: boolean; disabled?: boolean; smOnly?: boolean; danger?: boolean; note?: string };
+/** Icon-button menu. Escape closes and returns focus to the button; arrow keys move between items. */
+export function ActionMenu({ label, items, icon = "ellipsis", className = "" }: { label: string; items: MenuItem[]; icon?: IconName; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { setOpen(false); btn.current?.focus(); return; }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        const els = [...(box.current?.querySelectorAll<HTMLElement>('.menu [role="menuitem"]:not(:disabled)') ?? [])].filter((x) => x.offsetParent !== null);
+        const i = els.indexOf(document.activeElement as HTMLElement);
+        els[(i + (e.key === "ArrowDown" ? 1 : -1) + els.length) % els.length]?.focus(); e.preventDefault();
+      }
+    };
+    const onDown = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    addEventListener("keydown", onKey); addEventListener("mousedown", onDown);
+    box.current?.querySelector<HTMLElement>('.menu [role="menuitem"]:not(:disabled)')?.focus();
+    return () => { removeEventListener("keydown", onKey); removeEventListener("mousedown", onDown); };
+  }, [open]);
+  return (
+    <div className={`profile ${className}`} ref={box}>
+      <button ref={btn} className="icon ghost" aria-haspopup="menu" aria-expanded={open} aria-label={label} onClick={() => setOpen(!open)}><Icon name={icon} /></button>
+      {open && <div className="menu" role="menu" aria-label={label}>{items.map((it) => {
+        const cls = `${it.smOnly ? "only-sm" : ""}${it.danger ? " danger" : ""}`;
+        const inner = <><Icon name={it.icon} size={16} />{it.label}{it.note && <span className="muted small menu-note">{it.note}</span>}</>;
+        return it.href && !it.disabled
+          ? <a key={it.label} role="menuitem" className={cls} href={it.href} {...(it.download ? { download: "" } : { target: "_blank", rel: "noreferrer" })} onClick={() => setOpen(false)}>{inner}</a>
+          : <button key={it.label} role="menuitem" className={cls} disabled={it.disabled} onClick={() => { setOpen(false); btn.current?.focus(); it.onClick?.(); }}>{inner}</button>;
+      })}</div>}
+    </div>
+  );
 }

@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../App";
 import { Swatches } from "./DesignSystems";
-import { Dialog, Empty, Icon } from "../ui";
+import { Dialog, Empty, Icon, useConfirm } from "../ui";
 
 type U = { id: string; email: string; name: string; role: "user" | "admin"; isActive: boolean; createdAt: string; lastLoginAt: string | null; decks: number };
 const when = (s: string | null) => (s ? new Date(s).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "never");
@@ -36,6 +36,7 @@ function Users() {
   const [total, setTotal] = useState(0);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [temp, setTemp] = useState<{ email: string; password: string } | null>(null);
+  const { ask, node: confirmNode } = useConfirm();
   const load = async (query = q) => { const r = await api(`/admin/users?q=${encodeURIComponent(query)}`); setRows(r.users); setTotal(r.total); };
   useEffect(() => { const t = setTimeout(() => load(q), 200); return () => clearTimeout(t); }, [q]);
   const run = async (fn: () => Promise<unknown>, ok: string) => {
@@ -72,7 +73,7 @@ function Users() {
                 <td className="small">{when(u.createdAt)}</td>
                 <td className="actions">
                   {!self && <button className="ghost small" onClick={() => run(() => api(`/admin/users/${u.id}`, { method: "PATCH", body: { isActive: !u.isActive } }), `${u.email} ${u.isActive ? "disabled" : "enabled"}`)}>{u.isActive ? "Disable" : "Enable"}</button>}
-                  <button className="ghost small" onClick={() => confirm(`Reset the password for ${u.email}? They are signed out everywhere.`) && run(async () => { const r = await api(`/admin/users/${u.id}/reset-password`, { method: "POST" }); setTemp({ email: u.email, password: r.temporaryPassword }); }, `Password reset for ${u.email}`)}>Reset password</button>
+                  <button className="ghost small" onClick={async () => (await ask({ title: "Reset password?", body: `Reset the password for ${u.email}? They are signed out everywhere.`, confirmLabel: "Reset password", danger: true })) && run(async () => { const r = await api(`/admin/users/${u.id}/reset-password`, { method: "POST" }); setTemp({ email: u.email, password: r.temporaryPassword }); }, `Password reset for ${u.email}`)}>Reset password</button>
                   {u.role !== "admin" && u.isActive && <button className="small" onClick={() => viewAs(u)} title="Read-only, 30 minutes, recorded in the audit log"><Icon name="eye" size={16} />View as</button>}
                 </td>
               </tr>
@@ -88,6 +89,7 @@ function Users() {
           <div className="row end"><button className="ghost" onClick={() => navigator.clipboard?.writeText(temp.password)}><Icon name="copy" size={16} />Copy</button><button className="primary" onClick={() => setTemp(null)}>Done</button></div>
         </Dialog>
       )}
+      {confirmNode}
     </div>
   );
 }

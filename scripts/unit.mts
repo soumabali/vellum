@@ -5,7 +5,8 @@ import { LAYOUT_EXAMPLES, FREEFORM_EXAMPLES } from "../src/shared/examples";
 import { buildValidSlide, parseModelResponse, applyPatch, applyFallbacks, PatchError } from "../src/shared/patch";
 import { gridMetrics, estimateHeight } from "../src/shared/freeform";
 import { composeReply } from "../src/worker/ai/summary";
-import { wantsRedesignAll } from "../src/worker/ai/context";
+import { wantsRedesignAll, wantsWholeDeck, focusSlides } from "../src/worker/ai/context";
+import { inlinableRemoteUrl, inlineDeckHtml, toDataUri, withPrintScript, PRINT_CSP } from "../src/worker/services/export";
 import { DocumentSchema, LAYOUT_IDS, migrateDocument, emptyDocument } from "../src/shared/document";
 import { DESIGN_PRESETS, normalizeTokens } from "../src/shared/tokens";
 import { buildSystemPrefix } from "../src/worker/ai/prompt";
@@ -286,4 +287,28 @@ const indexHtml = fs.readFileSync("index.html", "utf8");
 check("theme applied before first paint (inline script in <head>, before the app bundle)", indexHtml.indexOf("vellum-theme") > 0 && indexHtml.indexOf("vellum-theme") < indexHtml.indexOf("/src/client/main.tsx") && indexHtml.indexOf("vellum-theme") < indexHtml.indexOf("</head>"));
 const themeDeckHtml = renderDeck(migrateDocument({ ...emptyDocument("t"), slides: [{ id: "s1", layout: "title", title: "Hi" }] } as any), normalizeTokens(DESIGN_PRESETS[0].tokens), { icons: {}, animations: {} } as any, { mode: "publish" } as any);
 check("generated decks use their own design-system tokens, never the app theme", !/data-theme|--onprimary|vellum-theme|Geist|#141416|#1C1C1F/i.test(themeDeckHtml) && /--surface:#1b1916/.test(themeDeckHtml));
+
+// ---- PT-7 follow-up: scope widening, export helpers, per-user theme values ----
+{
+  const doc = migrateDocument({ ...emptyDocument("t"), slides: [1, 2, 3, 4].map((n) => ({ id: `s${n}`, layout: "title", title: `T${n}` })) } as any);
+  const ids = (active: string[], text: string) => focusSlides(doc, active, text).map((x) => x.id).join(",");
+  check("focus: 'Slide N only' selection with no widening words stays on that slide", ids(["s2"], "make the title bigger") === "s2");
+  check("focus: 'semua slide' widens past the selector", ids(["s2"], "tolong ubah semua slide jadi lebih terang") === "s1,s2,s3,s4");
+  check("focus: 'semuanya', 'seluruh deck', 'every slide', 'whole deck' all widen", ["regenerate ulang semuanya", "ubah seluruh deck", "restyle every slide", "use a darker palette across the whole deck"].every((t) => ids(["s2"], t) === "s1,s2,s3,s4"));
+  check("focus: named slide numbers are added to the selection", ids(["s2"], "also fix slide 4") === "s2,s4");
+  check("wantsRedesignAll: 'regenerate semua slide' with a slide selected in the UI", wantsRedesignAll("regenerate semua slide") && wantsWholeDeck("semua slide"));
+  const bad = ["http://127.0.0.1/x.png", "https://localhost/x.png", "https://10.0.0.5/x.png", "https://192.168.1.2/x.png", "https://169.254.169.254/latest", "https://[::1]/x.png", "https://user:pw@example.com/x.png", "ftp://example.com/x.png", "https://intranet/x.png", "https://app.internal/x.png"];
+  check("export: remote image inlining refuses private, internal, credentialed and non-https URLs", bad.every((u) => inlinableRemoteUrl(u) === null), bad.filter((u) => inlinableRemoteUrl(u) !== null).join(" "));
+  check("export: public https image URLs are allowed", inlinableRemoteUrl("https://images.example.com/a.png")?.hostname === "images.example.com");
+  check("export: data URIs are base64 of the bytes", toDataUri(new Uint8Array([104, 105]).buffer, "text/plain") === "data:text/plain;base64,aGk=");
+  const png = new Uint8Array([137, 80, 78, 71]).buffer;
+  const env = { ASSETS: { fetch: async (u: Request | string) => String(typeof u === "string" ? u : u.url).includes("/fonts/") ? new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "font/woff2" } }) : new Response("nope", { status: 404 }) }, BUCKET: { get: async () => null } } as any;
+  const failFetch = async () => { throw new Error("offline"); };
+  const out = await inlineDeckHtml(env, `<html><head><style>@font-face{font-family:X;src:url(/fonts/x.woff2) format("woff2")}</style></head><body><img src="https://images.example.com/a.png" alt=""><img src="http://127.0.0.1/secret.png"></body></html>`, "https://vellum.test", failFetch as any);
+  check("export: app fonts become data URIs", out.includes("data:font/woff2;base64,AQID") && !out.includes("/fonts/x.woff2"));
+  check("export: images that can't be fetched stay linked, private ones are never fetched", out.includes('src="https://images.example.com/a.png"') && out.includes("127.0.0.1/secret.png"));
+  const pw = withPrintScript("<html><body><p>x</p></body></html>");
+  check("export: print view auto-prints after fonts are ready, inside one script", /fonts\.ready/.test(pw) && /print\(\)/.test(pw) && pw.endsWith("</body></html>") && /script-src 'unsafe-inline'/.test(PRINT_CSP) && /connect-src 'none'/.test(PRINT_CSP));
+  void png;
+}
 process.exit(failed ? 1 : 0);

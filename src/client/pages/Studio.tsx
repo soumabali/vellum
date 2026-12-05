@@ -2,20 +2,18 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { useAuth } from "../App";
-import { Dialog, Icon, Mark, StatusPill, useToast } from "../ui";
-import type { IconName } from "../ui/icons.gen";
+import { ActionMenu, Dialog, Icon, Mark, StatusPill, useConfirm, useToast, type MenuItem } from "../ui";
 import { usePref } from "../theme/theme";
 import { loadDraft, saveDraft, takeFirstPrompt } from "./studioDraft";
 
 type Msg = { id: string; seq: number; role: "user" | "assistant"; content: string; meta: any; pending?: boolean };
 type Data = { presentation: any; messages: Msg[]; files: any[]; revisions: { current: number; min: number; max: number } };
-type View = "chat" | "split" | "preview";
 
 const SUGGESTIONS = [
   "Create a 10-slide pitch for a boutique coffee roastery in Bali raising $500K: problem, market size, traction (1,200 subscribers, 38% monthly growth), team, use of funds.",
   "Turn my attached notes into a crisp 8-slide update for leadership.",
 ];
-const MIN_CHAT = 320, MIN_PREVIEW = 360;
+const MIN_CHAT = 320, MIN_STAGE = 360, OUTLINE_W = 230, DEFAULT_CHAT = 400;
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function StudioPage() {
@@ -32,10 +30,10 @@ export function StudioPage() {
   const [share, setShare] = useState(false);
   const [converting, setConverting] = useState(false);
   const [scope, setScope] = useState<"slide" | "deck">("slide");
-  const [view, setView] = usePref<View>("studio-view", "split", ["chat", "split", "preview"]);
-  const [chatW, setChatW] = usePref<number>("studio-chat-w", 40);
+  const [chatW, setChatW] = usePref<number>("studio-chat-px", DEFAULT_CHAT);
   const [chatSize] = usePref<number>("chat-size", 16, [14, 16, 18]);
-  const [mobile, setMobile] = useState<"chat" | "preview">("chat");
+  const [mobile, setMobile] = useState<"outline" | "preview" | "chat">("chat");
+  const { ask, node: confirmNode } = useConfirm();
   const [nearBottom, setNearBottom] = useState(true);
   const { flash, node: toastNode } = useToast();
   const { state } = useAuth();
@@ -138,34 +136,49 @@ export function StudioPage() {
     finally { setConverting(false); }
   };
   const moveToTrash = async () => {
-    if (!confirm(`Move "${p.title}" to the Trash? Shared links stop working until you restore and share it again. It is deleted for good after 30 days.`)) return;
+    if (!(await ask({ title: "Move to Trash?", body: <>“{p.title}” moves to the Trash. Shared links stop working until you restore it and share it again. It is deleted for good after 30 days.</>, confirmLabel: "Move to Trash", danger: true }))) return;
     await act(async () => { await api(`/presentations/${id}`, { method: "DELETE" }); await load(); }, "Moved to Trash");
+  };
+  const duplicate = async () => {
+    setError(null);
+    try { const r = await api(`/presentations/${id}/duplicate`, { method: "POST" }); nav(`/studio/${r.presentation.id}`); }
+    catch (e) { flash((e as Error).message, "error"); }
   };
   const canUndo = data.revisions.current > data.revisions.min;
   const canRedo = data.revisions.current < data.revisions.max;
   const fullscreen = () => (isHtml ? document.querySelector<HTMLIFrameElement>(".stage iframe") : frameRef.current)?.requestFullscreen?.();
 
-  // Resizable split: pointer drag or keyboard (arrows / Home / End), clamped, remembered on this device.
-  const clampPct = (pct: number) => {
-    const w = bodyRef.current?.clientWidth ?? 1200;
-    return Math.round(Math.min(Math.max(pct, (MIN_CHAT / w) * 100), 100 - (MIN_PREVIEW / w) * 100) * 10) / 10;
-  };
+  // Resizable chat column: pointer drag or keyboard (Left grows, Right shrinks, Home/End = min/max), clamped, remembered on this device.
+  const maxChat = () => Math.max(MIN_CHAT, Math.min(760, (bodyRef.current?.clientWidth ?? 1400) - OUTLINE_W - MIN_STAGE));
+  const clampChat = (px: number) => Math.round(Math.min(Math.max(px, MIN_CHAT), maxChat()));
   const onDividerDown = (e: React.PointerEvent) => {
-    e.preventDefault(); (e.target as HTMLElement).setPointerCapture(e.pointerId); setDrag(true);
-    const rect = bodyRef.current!.getBoundingClientRect();
-    const move = (ev: PointerEvent) => bodyRef.current!.style.setProperty("--chat-w", `${clampPct(((ev.clientX - rect.left) / rect.width) * 100)}%`);
-    const up = (ev: PointerEvent) => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); setDrag(false); setChatW(clampPct(((ev.clientX - rect.left) / rect.width) * 100)); };
+    e.preventDefault(); try { (e.target as HTMLElement).setPointerCapture(e.pointerId); } catch { /* window listeners below still track the drag */ } setDrag(true);
+    const right = bodyRef.current!.getBoundingClientRect().right;
+    const move = (ev: PointerEvent) => bodyRef.current!.style.setProperty("--chat-px", `${clampChat(right - ev.clientX)}px`);
+    const up = (ev: PointerEvent) => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); setDrag(false); setChatW(clampChat(right - ev.clientX)); };
     addEventListener("pointermove", move); addEventListener("pointerup", up);
   };
   const onDividerKey = (e: React.KeyboardEvent) => {
-    const step = e.shiftKey ? 10 : 2;
-    const next = e.key === "ArrowLeft" ? chatW - step : e.key === "ArrowRight" ? chatW + step : e.key === "Home" ? 0 : e.key === "End" ? 100 : null;
+    const step = e.shiftKey ? 80 : 20;
+    const next = e.key === "ArrowLeft" ? chatW + step : e.key === "ArrowRight" ? chatW - step : e.key === "Home" ? MIN_CHAT : e.key === "End" ? maxChat() : null;
     if (next === null) return;
-    e.preventDefault(); setChatW(clampPct(next));
+    e.preventDefault(); setChatW(clampChat(next));
   };
 
   const saveState = busy ? { cls: "busy", icon: "refresh-cw" as const, label: "Generating…" } : saving ? { cls: "busy", icon: "refresh-cw" as const, label: "Saving…" }
     : error && !error.code ? { cls: "err", icon: "circle-alert" as const, label: "Last change not saved" } : { cls: "", icon: "circle-check" as const, label: `Revision ${data.revisions.current} saved` };
+
+  const exportBlocked = readOnly || deleted;
+  const moreItems: MenuItem[] = [
+    { label: "Present", icon: "play", href: isHtml ? p.contentUrl : `/api/presentations/${id}/preview`, smOnly: true },
+    { label: "Save a checkpoint", icon: "bookmark-check", disabled: readOnly, smOnly: true, onClick: () => act(() => api(`/presentations/${id}/save`, { body: { label: "Saved checkpoint" } }), "Checkpoint saved") },
+    ...(p.status !== "draft" && !deleted ? [{ label: "Copy share link", icon: "copy", smOnly: true, onClick: () => { navigator.clipboard?.writeText(publicUrl); flash("Link copied"); } } as MenuItem] : []),
+    ...((p.status === "public" || p.status === "password") && !isHtml && p.publishedRevision !== p.revision ? [{ label: "Update shared link", icon: "refresh-cw", disabled: readOnly, smOnly: true, onClick: () => act(() => api(`/presentations/${id}/publish`, { method: "POST" }), "Shared link updated") } as MenuItem] : []),
+    { label: "Duplicate", icon: "copy-plus", disabled: exportBlocked, onClick: duplicate },
+    { label: "Export HTML (works offline)", icon: "download", disabled: exportBlocked, href: `/api/presentations/${id}/export/html`, download: true },
+    ...(!isHtml ? [{ label: "Export PDF (opens print view)", icon: "printer", disabled: exportBlocked, href: `/api/presentations/${id}/export/pdf` } as MenuItem] : []),
+    ...(!deleted ? [{ label: "Move to Trash", icon: "trash-2", disabled: readOnly, danger: true, onClick: moveToTrash } as MenuItem] : []),
+  ];
 
   return (
     <div className="studio">
@@ -177,35 +190,64 @@ export function StudioPage() {
         {isHtml && <span className="badge hide-sm">Uploaded HTML</span>}
         <span className={`save-state hide-sm ${saveState.cls}`} role="status" aria-live="polite"><Icon name={saveState.icon} size={14} />{saveState.label}</span>
         <div className="spacer" />
-        <div className="view-switch" role="group" aria-label="Workspace layout">
-          <button aria-pressed={view === "chat"} onClick={() => setView("chat")} aria-label="Chat focus" title="Chat focus"><Icon name="message-square" size={18} /></button>
-          <button aria-pressed={view === "split"} onClick={() => setView("split")} aria-label="Split chat and preview" title="Split"><Icon name="columns-2" size={18} /></button>
-          <button aria-pressed={view === "preview"} onClick={() => setView("preview")} aria-label="Preview focus" title="Preview focus"><Icon name="presentation" size={18} /></button>
-        </div>
-        <span className="vsep hide-sm" />
         <button className="icon ghost" disabled={!canUndo || readOnly} onClick={() => act(() => api(`/presentations/${id}/undo`, { method: "POST" }), "Undone")} aria-label="Undo last change" title="Undo last change"><Icon name="undo-2" /></button>
         <button className="icon ghost" disabled={!canRedo || readOnly} onClick={() => act(() => api(`/presentations/${id}/redo`, { method: "POST" }), "Redone")} aria-label="Redo" title="Redo"><Icon name="redo-2" /></button>
         <button className="icon ghost hide-sm" disabled={readOnly} onClick={() => act(() => api(`/presentations/${id}/save`, { body: { label: "Saved checkpoint" } }), "Checkpoint saved")} aria-label="Save a checkpoint" title="Save a checkpoint"><Icon name="bookmark-check" /></button>
-        {!deleted && <button className="icon ghost hide-sm" disabled={readOnly} onClick={moveToTrash} aria-label="Move to Trash" title="Move to Trash"><Icon name="trash-2" /></button>}
         <a className="btn ghost hide-sm" href={isHtml ? p.contentUrl : `/api/presentations/${id}/preview`} target="_blank" rel="noreferrer"><Icon name="play" size={16} />Present</a>
         {p.status !== "draft" && !deleted && <button className="icon ghost hide-sm" onClick={() => { navigator.clipboard?.writeText(publicUrl); flash("Link copied"); }} aria-label="Copy share link" title="Copy share link"><Icon name="copy" /></button>}
         {(p.status === "public" || p.status === "password") && !isHtml && p.publishedRevision !== p.revision && <button className="small hide-sm" disabled={readOnly} onClick={() => act(() => api(`/presentations/${id}/publish`, { method: "POST" }), "Shared link updated")}>Update link</button>}
-        <MoreMenu items={[
-          { label: "Present", icon: "play", href: isHtml ? p.contentUrl : `/api/presentations/${id}/preview` },
-          { label: "Save a checkpoint", icon: "bookmark-check", disabled: readOnly, onClick: () => act(() => api(`/presentations/${id}/save`, { body: { label: "Saved checkpoint" } }), "Checkpoint saved") },
-          ...(p.status !== "draft" && !deleted ? [{ label: "Copy share link", icon: "copy" as const, onClick: () => { navigator.clipboard?.writeText(publicUrl); flash("Link copied"); } }] : []),
-          ...((p.status === "public" || p.status === "password") && !isHtml && p.publishedRevision !== p.revision ? [{ label: "Update shared link", icon: "refresh-cw" as const, disabled: readOnly, onClick: () => act(() => api(`/presentations/${id}/publish`, { method: "POST" }), "Shared link updated") }] : []),
-          ...(!deleted ? [{ label: "Move to Trash", icon: "trash-2" as const, disabled: readOnly, onClick: moveToTrash }] : []),
-        ]} />
+        <ActionMenu label="More actions" items={moreItems} />
         <button className="primary" disabled={deleted || readOnly} onClick={() => setShare(true)} aria-label="Share"><Icon name="share-2" size={16} /><span className="hide-xs">Share</span></button>
       </header>
 
       {deleted && <div className="notice bar" role="status">This presentation is in the Trash. <button className="small" disabled={readOnly} onClick={() => act(() => api(`/presentations/${id}/restore`, { method: "POST" }), "Restored")}><Icon name="rotate-ccw" size={16} />Restore</button></div>}
       <nav className="mobile-tabs" role="tablist" aria-label="Studio panel">
-        <button role="tab" aria-selected={mobile === "chat"} className={mobile === "chat" ? "ghost on" : "ghost"} onClick={() => setMobile("chat")}><Icon name="message-square" size={16} />Chat</button>
+        <button role="tab" aria-selected={mobile === "outline"} className={mobile === "outline" ? "ghost on" : "ghost"} onClick={() => setMobile("outline")}><Icon name="layout-list" size={16} />Outline</button>
         <button role="tab" aria-selected={mobile === "preview"} className={mobile === "preview" ? "ghost on" : "ghost"} onClick={() => setMobile("preview")}><Icon name="presentation" size={16} />Preview</button>
+        <button role="tab" aria-selected={mobile === "chat"} className={mobile === "chat" ? "ghost on" : "ghost"} onClick={() => setMobile("chat")}><Icon name="message-square" size={16} />Chat</button>
       </nav>
-      <div className="studio-body" ref={bodyRef} data-view={view} data-mobile={mobile} style={{ ["--chat-w" as string]: `${chatW}%`, ["--chat-size" as string]: `${chatSize}px`, ["--chat-line" as string]: `${Math.round(chatSize * 1.625)}px` }}>
+      <div className="studio-body" ref={bodyRef} data-mobile={mobile} style={{ ["--chat-px" as string]: `${chatW}px`, ["--chat-size" as string]: `${chatSize}px`, ["--chat-line" as string]: `${Math.round(chatSize * 1.625)}px` }}>
+        <aside className="outline" aria-label="Slide outline">
+          <h2 className="outline-h">Outline{slides.length > 0 && <span className="muted small"> · {slides.length}</span>}</h2>
+          {isHtml ? <p className="muted small">Uploaded HTML is shown as-is, so its slides aren't listed. Convert it to edit slides with chat.</p>
+            : slides.length === 0 ? <p className="muted small">Slides appear here once Vellum has built the deck.</p>
+            : <ol className="outline-list">{slides.map((s, i) => (
+              <li key={s.id}><button className="outline-item" aria-current={i === cur ? "true" : undefined} onClick={() => { goto(i); setMobile("preview"); }} aria-label={`Slide ${i + 1}: ${slideTitle(s)}`}>
+                <span className="n">{String(i + 1).padStart(2, "0")}</span><span className="t">{slideTitle(s)}</span><span className="l">{String(s.layout).replace(/_/g, " ")}</span>
+              </button></li>))}</ol>}
+        </aside>
+
+        <section className="stage" aria-label="Presentation preview">
+          <div className="stage-bar">
+            {!isHtml && slides.length > 0 ? (
+              <div className="slide-nav">
+                <button className="icon sm" onClick={() => goto(cur - 1)} disabled={cur === 0} aria-label="Previous slide"><Icon name="chevron-left" /></button>
+                <span className="count" aria-live="polite">{cur + 1} / {slides.length}</span>
+                <button className="icon sm" onClick={() => goto(cur + 1)} disabled={cur >= slides.length - 1} aria-label="Next slide"><Icon name="chevron-right" /></button>
+              </div>
+            ) : <span className="muted small">{isHtml ? "Original upload · isolated content origin" : "No slides yet"}</span>}
+            <div className="spacer" />
+            <button className="icon sm ghost" onClick={fullscreen} aria-label="Full screen preview" title="Full screen"><Icon name="maximize" size={18} /></button>
+          </div>
+          <div className="stage-main">
+            {isHtml ? (
+              <>
+                {/* Uploaded HTML only ever runs on the separate content origin, inside a sandbox without allow-same-origin. */}
+                <iframe title="Uploaded HTML (sandboxed, separate origin)" className="preview-frame" src={p.contentUrl ?? "about:blank"} sandbox="allow-scripts allow-popups" referrerPolicy="no-referrer" allowFullScreen />
+                <p className="stage-hint">Original upload, shown as-is from the isolated content origin. Convert it to edit slides with chat.</p>
+              </>
+            ) : (
+              <>
+                {/* The deck renders with its own design system inside a sandboxed iframe; app theme tokens never reach it. */}
+                <iframe ref={frameRef} key={previewSrc} title="Slide preview" className="preview-frame" src={previewSrc} sandbox="allow-scripts allow-popups" allowFullScreen />
+                <p className="stage-hint">Revision {p.revision}. Click inside the preview and use ← → to move between slides. Messages focus on {scope === "slide" ? "the slide you're viewing" : "the whole deck"}; wording like “all slides” still widens it.</p>
+              </>
+            )}
+          </div>
+        </section>
+        <button className={`divider${drag ? " drag" : ""}`} role="separator" aria-orientation="vertical" aria-label="Resize chat width" aria-valuemin={MIN_CHAT} aria-valuemax={maxChat()} aria-valuenow={clampChat(chatW)}
+          onPointerDown={onDividerDown} onKeyDown={onDividerKey} onDoubleClick={() => setChatW(DEFAULT_CHAT)} title="Drag, or use ← → (Shift for larger steps). Double-click to reset." />
+
         <section className="chat" aria-label="AI conversation">
           <div className="chat-list" ref={listRef} onScroll={onScroll}>
             <div className="chat-inner" aria-live="polite" aria-relevant="additions">
@@ -281,8 +323,8 @@ export function StudioPage() {
                 <label className="icon-btn" title="Upload a photo to place on a slide"><Icon name="image-plus" size={16} />Slide photo<input type="file" disabled={readOnly} accept="image/png,image/jpeg,image/webp,image/gif" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadSlideImage(f); e.target.value = ""; }} /></label>
                 <div className="spacer" />
                 {slides.length > 0 && (
-                  <select value={scope} onChange={(e) => setScope(e.target.value as "slide" | "deck")} aria-label="What the message edits">
-                    <option value="slide">Slide {cur + 1} only</option><option value="deck">Entire deck</option>
+                  <select value={scope} onChange={(e) => setScope(e.target.value as "slide" | "deck")} aria-label="Which slides a message focuses on" title="A hint only. If your message says “all slides”, “semua slide” or names a slide, Vellum widens to match.">
+                    <option value="slide">Focus: slide {cur + 1}</option><option value="deck">Focus: whole deck</option>
                   </select>
                 )}
                 <button className="primary send" disabled={busy || !text.trim() || readOnly} aria-label={busy ? "Generating" : "Send message"} title="Send (Enter). New line: Shift+Enter"><Icon name="arrow-up" /></button>
@@ -291,72 +333,10 @@ export function StudioPage() {
           </div></div>
         </section>
 
-        <button className={`divider${drag ? " drag" : ""}`} role="separator" aria-orientation="vertical" aria-label="Resize chat and preview" aria-valuemin={0} aria-valuemax={100} aria-valuenow={chatW}
-          onPointerDown={onDividerDown} onKeyDown={onDividerKey} onDoubleClick={() => setChatW(40)} title="Drag or use arrow keys to resize. Double-click to reset." />
-
-        <section className="stage" aria-label="Presentation preview">
-          <div className="stage-bar">
-            {!isHtml && slides.length > 0 ? (
-              <div className="slide-nav">
-                <button className="icon sm" onClick={() => goto(cur - 1)} disabled={cur === 0} aria-label="Previous slide"><Icon name="chevron-left" /></button>
-                <span className="count" aria-live="polite">{cur + 1} / {slides.length}</span>
-                <button className="icon sm" onClick={() => goto(cur + 1)} disabled={cur >= slides.length - 1} aria-label="Next slide"><Icon name="chevron-right" /></button>
-              </div>
-            ) : <span className="muted small">{isHtml ? "Original upload · isolated content origin" : "No slides yet"}</span>}
-            <div className="spacer" />
-            <button className="icon sm ghost" onClick={fullscreen} aria-label="Full screen preview" title="Full screen"><Icon name="maximize" size={18} /></button>
-          </div>
-          <div className="stage-main">
-            {isHtml ? (
-              <>
-                {/* Uploaded HTML only ever runs on the separate content origin, inside a sandbox without allow-same-origin. */}
-                <iframe title="Uploaded HTML (sandboxed, separate origin)" className="preview-frame" src={p.contentUrl ?? "about:blank"} sandbox="allow-scripts allow-popups" referrerPolicy="no-referrer" allowFullScreen />
-                <p className="stage-hint">Original upload, shown as-is from the isolated content origin. Convert it to edit slides with chat.</p>
-              </>
-            ) : (
-              <>
-                {/* The deck renders with its own design system inside a sandboxed iframe; app theme tokens never reach it. */}
-                <iframe ref={frameRef} key={previewSrc} title="Slide preview" className="preview-frame" src={previewSrc} sandbox="allow-scripts allow-popups" allowFullScreen />
-                {slides.length > 0 && (
-                  <div className="thumbs" role="list" aria-label="Slides">
-                    {slides.map((s, i) => (
-                      <button key={s.id} role="listitem" className="thumb" aria-current={i === cur} onClick={() => goto(i)} aria-label={`Slide ${i + 1}: ${slideTitle(s)}`}>
-                        <span className="n">{String(i + 1).padStart(2, "0")}</span><span className="t">{slideTitle(s)}</span><span className="l">{String(s.layout).replace(/_/g, " ")}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <p className="stage-hint">Revision {p.revision}. Click inside the preview and use ← → to move between slides. Messages edit {scope === "slide" ? "the slide you're viewing" : "the whole deck"}.</p>
-              </>
-            )}
-          </div>
-        </section>
       </div>
       {share && <ShareDialog p={p} onClose={() => setShare(false)} onSaved={(r) => { setData(r); }} flash={flash} />}
       {toastNode}
-    </div>
-  );
-}
-
-/** Phone-only overflow menu so no studio action is lost when the topbar is narrow. Escape closes and returns focus. */
-function MoreMenu({ items }: { items: { label: string; icon: IconName; onClick?: () => void; href?: string; disabled?: boolean }[] }) {
-  const [open, setOpen] = useState(false);
-  const btn = useRef<HTMLButtonElement>(null);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); btn.current?.focus(); } };
-    const onDown = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
-    addEventListener("keydown", onKey); addEventListener("mousedown", onDown);
-    box.current?.querySelector<HTMLElement>(".menu a, .menu button")?.focus();
-    return () => { removeEventListener("keydown", onKey); removeEventListener("mousedown", onDown); };
-  }, [open]);
-  return (
-    <div className="profile show-sm" ref={box}>
-      <button ref={btn} className="icon ghost" aria-haspopup="menu" aria-expanded={open} aria-label="More actions" onClick={() => setOpen(!open)}><Icon name="ellipsis" /></button>
-      {open && <div className="menu" role="menu">{items.map((it) => it.href
-        ? <a key={it.label} role="menuitem" href={it.href} target="_blank" rel="noreferrer" onClick={() => setOpen(false)}><Icon name={it.icon} size={16} />{it.label}</a>
-        : <button key={it.label} role="menuitem" disabled={it.disabled} onClick={() => { setOpen(false); it.onClick?.(); }}><Icon name={it.icon} size={16} />{it.label}</button>)}</div>}
+      {confirmNode}
     </div>
   );
 }

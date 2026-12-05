@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
-import { Icon } from "../ui";
+import { Icon, useConfirm } from "../ui";
 import fonts from "../../shared/fonts.generated.json";
 import motion from "../../shared/registry/motion.json";
 
@@ -14,6 +14,7 @@ function set(obj: T, path: string, value: unknown): T {
 }
 
 export function DesignSystemEditor() {
+  const { ask, node: confirmNode } = useConfirm();
   const { id } = useParams();
   const nav = useNavigate();
   const [ds, setDs] = useState<any>(null);
@@ -47,7 +48,7 @@ export function DesignSystemEditor() {
     try { await api(`/design-systems/${id}`, { method: "PUT", body: { name: ds.name, description: ds.description, tokens } }); setDirty(false); setMsg("Saved"); setTimeout(() => setMsg(""), 1800); }
     catch (e) { setMsg((e as Error).message); }
   };
-  const remove = async () => { if (confirm("Delete this design system? Existing presentations keep their snapshot.")) { await api(`/design-systems/${id}`, { method: "DELETE" }); nav("/design-systems"); } };
+  const remove = async () => { if (await ask({ title: "Delete this design system?", body: "Existing presentations keep their snapshot.", confirmLabel: "Delete", danger: true })) { await api(`/design-systems/${id}`, { method: "DELETE" }); nav("/design-systems"); } };
   const upload = async (kind: "logo_light" | "logo_dark", file: File) => {
     const form = new FormData(); form.append("file", file); form.append("kind", kind);
     try { const r = await api(`/design-systems/${id}/assets`, { form }); up(kind === "logo_light" ? "logo.lightUrl" : "logo.darkUrl", r.url); }
@@ -137,6 +138,7 @@ export function DesignSystemEditor() {
         <div className="muted small">Live preview on a sample deck · click inside and use ← → to browse slides</div>
         <iframe title="Preview" className="preview-frame" srcDoc={html} sandbox="allow-scripts" />
       </div>
+    {confirmNode}
     </div>
   );
 }

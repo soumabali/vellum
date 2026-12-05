@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { useAuth, useSearch } from "../App";
 import { Swatches } from "./DesignSystems";
-import { Dialog, Empty, Icon, StatusPill, STATUS_META } from "../ui";
+import { ActionMenu, Dialog, Empty, Icon, StatusPill, STATUS_META, useConfirm } from "../ui";
 import { queueFirstPrompt } from "./studioDraft";
 
 type Row = { id: string; title: string; slug: string; status: "draft" | "public" | "password" | "deleted"; updatedAt: string; slideCount: number; colors: any; sourceKind: string; purgeAt: string | null };
@@ -29,6 +29,8 @@ export function PresentationsPage() {
   const [error, setError] = useState("");
   const { q } = useSearch();
   const { state } = useAuth();
+  const { ask, node: confirmNode } = useConfirm();
+  const nav = useNavigate();
   const load = async () => {
     try {
       const [p, d] = await Promise.all([api(`/presentations${trash ? "?trash=1" : ""}`), api("/design-systems")]);
@@ -37,6 +39,7 @@ export function PresentationsPage() {
   };
   useEffect(() => { setRows(null); load(); }, [trash]);
   const act = async (fn: () => Promise<unknown>) => { setError(""); try { await fn(); await load(); } catch (e) { setError((e as Error).message); } };
+  const duplicate = (r: Row) => act(async () => { const d = await api(`/presentations/${r.id}/duplicate`, { method: "POST" }); nav(`/studio/${d.presentation.id}`); });
   const needle = q.trim().toLowerCase();
   const shown = rows?.filter((r) => !needle || r.title.toLowerCase().includes(needle)) ?? null;
   const first = state.user!.name.split(" ")[0];
@@ -61,7 +64,7 @@ export function PresentationsPage() {
             <tr key={r.id}><td><b>{r.title}</b><span className="muted small">{r.slideCount} slides{r.sourceKind === "html" ? " · uploaded HTML" : ""}</span></td>
               <td className="small">{r.purgeAt ? new Date(r.purgeAt).toLocaleDateString(undefined, { dateStyle: "medium" }) : ""}</td>
               <td className="actions"><button className="small" onClick={() => act(() => api(`/presentations/${r.id}/restore`, { method: "POST" }))}><Icon name="rotate-ccw" size={16} />Restore</button>
-                <button className="ghost small danger" onClick={() => confirm(`Delete "${r.title}" forever? This cannot be undone.`) && act(() => api(`/presentations/${r.id}?permanent=1`, { method: "DELETE" }))}>Delete forever</button></td></tr>
+                <button className="ghost small danger" onClick={async () => { if (await ask({ title: "Delete forever?", body: <>“{r.title}” will be deleted permanently. This cannot be undone.</>, confirmLabel: "Delete forever", danger: true })) act(() => api(`/presentations/${r.id}?permanent=1`, { method: "DELETE" })); }}>Delete forever</button></td></tr>
           ))}</tbody></table></div>
       ))}
       {!trash && rows && rows.length === 0 && !error && (
@@ -71,16 +74,24 @@ export function PresentationsPage() {
       {!trash && rows && rows.length > 0 && shown!.length === 0 && <Empty icon="search" title="No matches"><p>No presentation title matches “{q}”.</p></Empty>}
       {!trash && <div className="grid cards">
         {shown?.map((r) => (
-          <Link key={r.id} to={`/studio/${r.id}`} className="deck-card">
-            <div className="deck-thumb" style={{ background: r.colors.background, color: r.colors.text }} aria-hidden="true">
-              <span style={{ background: r.colors.accent }} className="dot" />
-              <b>{r.title}</b>
-            </div>
-            <div className="deck-meta"><span className="t"><b>{r.title}</b><span>{r.sourceKind === "html" ? "Uploaded HTML" : `${r.slideCount} slides`} · {ago(r.updatedAt)}</span></span><StatusPill status={r.status} /></div>
-          </Link>
+          <div key={r.id} className="deck-wrap">
+            <Link to={`/studio/${r.id}`} className="deck-card">
+              <div className="deck-thumb" style={{ background: r.colors.background, color: r.colors.text }} aria-hidden="true">
+                <span style={{ background: r.colors.accent }} className="dot" />
+                <b>{r.title}</b>
+              </div>
+              <div className="deck-meta"><span className="t"><b>{r.title}</b><span>{r.sourceKind === "html" ? "Uploaded HTML" : `${r.slideCount} slides`} · {ago(r.updatedAt)}</span></span><StatusPill status={r.status} /></div>
+            </Link>
+            <ActionMenu className="deck-menu" label={`Actions for ${r.title}`} items={[
+              { label: "Duplicate", icon: "copy-plus", disabled: !!state.impersonation, onClick: () => duplicate(r) },
+              { label: "Export HTML (works offline)", icon: "download", disabled: !!state.impersonation, href: `/api/presentations/${r.id}/export/html`, download: true },
+              ...(r.sourceKind === "html" ? [] : [{ label: "Export PDF (opens print view)", icon: "printer" as const, disabled: !!state.impersonation, href: `/api/presentations/${r.id}/export/pdf` }]),
+            ]} />
+          </div>
         ))}
       </div>}
       {open && <NewPresentation systems={systems} onClose={() => setOpen(false)} />}
+      {confirmNode}
     </div>
   );
 }

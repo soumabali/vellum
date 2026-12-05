@@ -60,6 +60,8 @@ npm run mock:openai &      # in another terminal, with npm run dev running
 node scripts/e2e-accounts.mjs  # 94 checks: open registration, rate limits, roles, admin, impersonation read-only + expiry,
                                # audit log, draft/public/password/trash, unlock cookie, slug redirects, OG meta,
                                # HTML upload + sandbox origin CSP, ingest preview/approve/promote, insight notes, convert
+node scripts/e2e-pt7.mjs   # 57 checks: per-user theme, duplicate, HTML/PDF export (incl. uploaded decks), always-dark public pages,
+                           # server-side scope widening (needs dev + dev:content + mock:openai)
 node scripts/e2e.mjs       # 70 end-to-end checks: auth, settings test, design system, snapshot,
                            # chat create + patch, undo/redo, freeform create/update/reject/repair,
                            # save, publish (no external links, no-JS fallback), noindex, draft privacy
@@ -324,12 +326,25 @@ Create an OAuth client, store `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` as sec
 `/api/auth/google/start` + `/callback` in `src/worker/routes/auth.ts` (upsert `oauth_accounts`, link by verified
 email, `createSession`), and enable the button in `src/client/pages/Auth.tsx`.
 
+## Duplicate and export
+
+Owner only, no AI tokens, blocked while impersonating.
+
+- `POST /api/presentations/:id/duplicate`: new draft titled "<title> (copy)", new slug/short id, no password, revisions restart at the current content (one `create` revision), design snapshot copied. Uploaded-HTML decks also copy the original, served copy and every asset in R2 under a new upload id. Not copied: chat messages, running summary, attached context files, design-system ingests.
+- `GET /api/presentations/:id/export/html`: one self-contained `.html` (fonts and images inlined as data URIs; public https images are fetched best-effort with short timeouts and size caps, private/internal hosts are never fetched, failures stay linked). Uploaded decks export their stored copy with every uploaded asset re-inlined.
+- `GET /api/presentations/:id/export/pdf`: the same file plus an auto-print script, served under a sandboxed CSP. The deck's print stylesheet gives one 1920x1080 (16:9) slide per page; the browser's print dialog produces the PDF. Not offered for uploaded-HTML decks (no known slide structure).
+- A single export is capped at 60 MB.
+
 ## App UI: Intelligent Minimalism v2.0
 
 The studio UI follows Wayan's Intelligent Minimalism v2.0 kit (Obsidian Black, Titanium Graphite, Signal Gold).
 
 - Tokens: `src/client/theme/tokens.json` (canonical, copied from the kit) and `src/client/theme/tokens.css` (runtime mirror). `npm run test:unit` fails if they drift, if `styles.css` uses stray hex colours, or if a token pair drops below WCAG AA.
-- Theme: Dark / Light / System, stored per device in `localStorage["vellum-theme"]` and applied by an inline script in `index.html` before first paint. Chat text size, sidebar state and studio layout are also device-local (`vellum-pref:*`). Nothing is stored on the server.
+- Theme: Dark / Light / System. The choice is stored on the user (`users.theme_pref`, nullable, additive migration `0002`; `PUT /api/settings/theme`), loaded on sign-in and synced on change. `localStorage["vellum-theme"]` stays as the pre-paint fallback applied by an inline script in `index.html`. A null server value means "never chosen": the device's choice is pushed up instead of being overridden. Not applied or synced while impersonating. Chat text size, sidebar state and chat width are device-local (`vellum-pref:*`).
+- Public unlock and 404 pages are always dark (they ignore the OS setting). Published decks keep their own design system.
+- Studio layout: outline (230px) | preview | chat (400px by default; drag or Left/Right/Home/End on the divider; remembered per device). Below 1024px one panel at a time with an Outline / Preview / Chat switcher.
+- Scope selector ("Focus: slide N / whole deck") is only a hint: the server still widens from the wording ("all slides", "semua slide", "seluruh deck", slide numbers...), see `focusSlides` in `src/worker/ai/context.ts`.
+- Confirmations use `useConfirm()` (kit dialog), never `window.confirm`. Nothing is stored on the server.
 - Generated decks never use app tokens: previews run in sandboxed iframes (uploaded HTML on the content origin) with their own design-system CSS.
 - Shared primitives live in `src/client/ui/` (Icon, Logo/Mark, Dialog, StatusPill, ThemeControl, toast). Icons come from Lucide via `node scripts/gen-ui-icons.mjs`.
-- Browser checks (local only, needs Chrome): `node scripts/ui-check.mjs <email> <password> <deckId>` covers theme persistence / no flash / OS changes, overflow at 360–1920 px and 200% zoom, single-panel mobile studio, keyboard divider, Shift+Enter, draft persistence, dialog Escape + focus return, accessible names, focus ring and reduced motion.
+- Browser checks (local only, needs Chrome): `node scripts/ui-check.mjs <email> <password> <deckId>` covers theme persistence / no flash / OS changes, overflow at 360–1920 px and 200% zoom, single-panel mobile studio with switcher, outline/stage/chat layout, keyboard + pointer divider, kit confirm dialogs, server theme sync, always-dark public pages, offline HTML export and PDF page count (needs `pdfinfo`), keyboard divider, Shift+Enter, draft persistence, dialog Escape + focus return, accessible names, focus ring and reduced motion.

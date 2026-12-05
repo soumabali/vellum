@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useAuth } from "../App";
-import { ThemeControl } from "../ui";
+import { ThemeControl, useConfirm } from "../ui";
 import { usePref } from "../theme/theme";
 
 export function SettingsPage() {
@@ -68,9 +68,10 @@ export function SettingsPage() {
 function DeleteAccount({ onDone }: { onDone: () => Promise<void> }) {
   const [pw, setPw] = useState("");
   const [err, setErr] = useState("");
+  const { ask, node: confirmNode } = useConfirm();
   const del = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!confirm("Delete your account, presentations and design systems permanently?")) return;
+    if (!(await ask({ title: "Delete your account?", body: "Your account, presentations, design systems and stored AI token are deleted permanently.", confirmLabel: "Delete account", danger: true }))) return;
     try { await api("/auth/delete-account", { body: { password: pw } }); await onDone(); } catch (x) { setErr((x as Error).message); }
   };
   return (
@@ -80,6 +81,7 @@ function DeleteAccount({ onDone }: { onDone: () => Promise<void> }) {
       <label>Confirm with your password<input type="password" value={pw} onChange={(e) => setPw(e.target.value)} required autoComplete="current-password" /></label>
       {err && <div className="error" role="alert">{err}</div>}
       <div className="row end"><button className="ghost danger" disabled={!pw}>Delete my account</button></div>
+      {confirmNode}
     </form>
   );
 }
@@ -89,7 +91,7 @@ function Appearance() {
   const [size, setSize] = usePref<number>("chat-size", 16, [14, 16, 18]);
   return (
     <section className="card form" aria-labelledby="ap-h">
-      <div><h3 id="ap-h">Appearance</h3><p className="muted small">Saved in this browser. Presentations always keep their own design system colors.</p></div>
+      <div><h3 id="ap-h">Appearance</h3><p className="muted small">Theme is saved to your account (and remembered in this browser); text size stays in this browser. Presentations always keep their own design system colors.</p></div>
       <div className="setting"><div><b>Theme</b><span className="muted small">System follows your device's light or dark setting.</span></div><ThemeControl variant="radios" /></div>
       <div className="setting"><div><b>Chat text size</b><span className="muted small">For long sessions in the studio.</span></div>
         <fieldset className="segmented" role="radiogroup" aria-label="Chat text size">
