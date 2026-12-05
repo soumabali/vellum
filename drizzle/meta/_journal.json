@@ -15,6 +15,13 @@
       "when": 1796466573915,
       "tag": "0001_pt6_accounts_sharing",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796471379958,
+      "tag": "0002_pt7_user_theme",
+      "breakpoints": true
     }
   ]
 }

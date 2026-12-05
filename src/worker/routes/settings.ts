@@ -8,6 +8,14 @@ import { AiError, testConnection, type AiConfig } from "../ai/adapter";
 
 export const settings = new Hono<AppEnv>();
 
+/** UI theme (dark | light | system), stored on the user so it follows them across devices. Read-only sessions can't change it. */
+settings.put("/theme", async (c) => {
+  const body = z.object({ theme: z.enum(["dark", "light", "system"]) }).safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: "Theme must be dark, light or system." }, 400);
+  await c.var.db.update(schema.users).set({ themePref: body.data.theme }).where(eq(schema.users.id, c.var.user.id));
+  return c.json({ theme: body.data.theme });
+});
+
 const view = (s: typeof schema.aiSettings.$inferSelect | undefined) => s
   ? { model: s.model, baseUrl: s.baseUrl, hasToken: !!s.tokenCiphertext, tokenLast4: s.tokenLast4, apiMode: s.apiMode, capabilities: s.capabilities, lastTestedAt: s.lastTestedAt, lastTestOk: s.lastTestOk }
   : null;

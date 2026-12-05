@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Icon, Logo, Mark, ThemeControl } from "./ui";
 import type { IconName } from "./ui/icons.gen";
-import { usePref } from "./theme/theme";
+import { currentPref, setThemePref, setThemeSync, usePref } from "./theme/theme";
 import { api, type User } from "./api";
 import { AuthPage } from "./pages/Auth";
 import { PresentationsPage } from "./pages/Presentations";
@@ -26,6 +26,15 @@ export function App() {
     catch (e) { setError((e as Error).message); }
   };
   useEffect(() => { refresh(); }, []);
+  // Theme follows the account: loaded on sign-in, pushed on change. localStorage (applied pre-paint) stays the fallback.
+  const uid = state?.user?.id, serverTheme = state?.user?.theme ?? null, viewingAs = !!state?.impersonation;
+  useEffect(() => {
+    if (!uid || viewingAs) { setThemeSync(null); return; }
+    const push = (p: string) => { api("/settings/theme", { method: "PUT", body: { theme: p } }).catch(() => { /* offline: the device choice still applies */ }); };
+    setThemeSync(push);
+    if (serverTheme) setThemePref(serverTheme, { sync: false }); else push(currentPref());
+    return () => setThemeSync(null);
+  }, [uid, viewingAs]);
   if (error) return <div className="center-screen"><div className="card narrow stack" role="alert"><Mark size={32} /><h2>Vellum can't reach its server</h2><p className="muted">{error}</p><p className="muted small">Check your connection and try again. Developers: check DATABASE_URL in .dev.vars and that Postgres is running (npm run db:local).</p><div><button onClick={refresh}><Icon name="refresh-cw" size={16} />Retry</button></div></div></div>;
   if (!state) return <div className="center-screen muted" role="status"><Mark size={32} title="Loading Vellum" /></div>;
   return (

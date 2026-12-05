@@ -25,6 +25,8 @@ export const users = pgTable("users", {
   isActive: boolean("is_active").notNull().default(true),
   emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
   lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+  // UI theme preference: dark | light | system. NULL = never chosen on the server (the device's own choice is used and then synced up).
+  themePref: text("theme_pref"),
   ...timestamps,
 }, (t) => [uniqueIndex("users_email_lower_uq").on(sql`lower(${t.email})`)]);
 

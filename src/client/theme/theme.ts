@@ -23,8 +23,13 @@ function apply() {
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", t === "dark" ? "#141416" : "#F5F5F6");
   listeners.forEach((l) => l());
 }
-export function setThemePref(pref: ThemePref) {
+/** Set by App while a real (non-impersonated) user is signed in: pushes changes to the user's account. localStorage stays the pre-paint fallback. */
+let syncFn: ((p: ThemePref) => void) | null = null;
+export const setThemeSync = (fn: ((p: ThemePref) => void) | null) => { syncFn = fn; };
+export const currentPref = () => current;
+export function setThemePref(pref: ThemePref, opts: { sync?: boolean } = {}) {
   current = pref;
+  if (opts.sync !== false) syncFn?.(pref);
   try { localStorage.setItem(THEME_KEY, pref); } catch { /* storage blocked: keep in memory only */ }
   apply();
 }

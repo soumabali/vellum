@@ -10,7 +10,11 @@ import { deleteUploadObjects } from "../services/uploads";
 
 export const auth = new Hono<AppEnv>();
 
-export const publicUser = (u: typeof schema.users.$inferSelect) => ({ id: u.id, email: u.email, name: u.name, role: u.role });
+export const THEME_PREFS = ["dark", "light", "system"] as const;
+export const publicUser = (u: typeof schema.users.$inferSelect) => ({
+  id: u.id, email: u.email, name: u.name, role: u.role,
+  theme: (THEME_PREFS as readonly string[]).includes(u.themePref ?? "") ? u.themePref : null,
+});
 
 /** Open registration unless REGISTRATION_OPEN is explicitly "false" (kill switch). */
 const registrationOpen = (env: AppEnv["Bindings"], n: number) => n === 0 || env.REGISTRATION_OPEN !== "false";
