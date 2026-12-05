@@ -115,7 +115,7 @@ export function StudioPage() {
           {slides.map((s, i) => (
             <button key={s.id} className={`ol-item ${i === slideIdx ? "on" : ""}`} onClick={() => goto(i)}>
               <span className="ol-n">{i + 1}</span>
-              <span className="ol-t">{(s.title ?? s.quote?.text ?? s.layout).replace(/\*/g, "")}</span>
+              <span className="ol-t">{(s.title ?? s.blocks?.find((b: { text?: string }) => b.text)?.text ?? s.quote?.text ?? s.layout).replace(/\*/g, "")}</span>
               <span className="ol-l">{s.layout.replace("_", " ")}</span>
             </button>
           ))}

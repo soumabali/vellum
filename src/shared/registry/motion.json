@@ -1,8 +1,141 @@
 [
-  { "id": "fade", "name": "Fade", "description": "Soft crossfade", "config": { "in": [{ "opacity": 0 }, { "opacity": 1 }], "out": [{ "opacity": 1 }, { "opacity": 0 }] } },
-  { "id": "rise", "name": "Rise", "description": "Incoming slide rises and fades in", "config": { "in": [{ "opacity": 0, "transform": "translateY(48px)" }, { "opacity": 1, "transform": "none" }], "out": [{ "opacity": 1 }, { "opacity": 0, "transform": "translateY(-24px)" }] } },
-  { "id": "slide", "name": "Slide", "description": "Horizontal push", "config": { "in": [{ "opacity": 0, "transform": "translateX(var(--dir, 1) * 8%)" }, { "opacity": 1, "transform": "none" }], "out": [{ "opacity": 1 }, { "opacity": 0 }], "directional": true } },
-  { "id": "zoom", "name": "Zoom", "description": "Subtle scale in", "config": { "in": [{ "opacity": 0, "transform": "scale(1.04)" }, { "opacity": 1, "transform": "none" }], "out": [{ "opacity": 1 }, { "opacity": 0, "transform": "scale(.98)" }] } },
-  { "id": "wipe", "name": "Wipe", "description": "Clip-path reveal from the left", "config": { "in": [{ "clipPath": "inset(0 100% 0 0)" }, { "clipPath": "inset(0 0 0 0)" }], "out": [{ "opacity": 1 }, { "opacity": 0.6 }] } },
-  { "id": "none", "name": "None", "description": "Instant cut", "config": { "in": [], "out": [] } }
+  {
+    "id": "fade",
+    "name": "Fade",
+    "description": "Soft crossfade",
+    "config": {
+      "in": [
+        {
+          "opacity": 0
+        },
+        {
+          "opacity": 1
+        }
+      ],
+      "out": [
+        {
+          "opacity": 1
+        },
+        {
+          "opacity": 0
+        }
+      ],
+      "enter": "fade"
+    }
+  },
+  {
+    "id": "rise",
+    "name": "Rise",
+    "description": "Incoming slide rises and fades in",
+    "config": {
+      "in": [
+        {
+          "opacity": 0,
+          "transform": "translateY(48px)"
+        },
+        {
+          "opacity": 1,
+          "transform": "none"
+        }
+      ],
+      "out": [
+        {
+          "opacity": 1
+        },
+        {
+          "opacity": 0,
+          "transform": "translateY(-24px)"
+        }
+      ],
+      "enter": "rise"
+    }
+  },
+  {
+    "id": "slide",
+    "name": "Slide",
+    "description": "Horizontal push",
+    "config": {
+      "in": [
+        {
+          "opacity": 0,
+          "transform": "translateX(var(--dir, 1) * 8%)"
+        },
+        {
+          "opacity": 1,
+          "transform": "none"
+        }
+      ],
+      "out": [
+        {
+          "opacity": 1
+        },
+        {
+          "opacity": 0
+        }
+      ],
+      "directional": true,
+      "enter": "right"
+    }
+  },
+  {
+    "id": "zoom",
+    "name": "Zoom",
+    "description": "Subtle scale in",
+    "config": {
+      "in": [
+        {
+          "opacity": 0,
+          "transform": "scale(1.04)"
+        },
+        {
+          "opacity": 1,
+          "transform": "none"
+        }
+      ],
+      "out": [
+        {
+          "opacity": 1
+        },
+        {
+          "opacity": 0,
+          "transform": "scale(.98)"
+        }
+      ],
+      "enter": "zoom"
+    }
+  },
+  {
+    "id": "wipe",
+    "name": "Wipe",
+    "description": "Clip-path reveal from the left",
+    "config": {
+      "in": [
+        {
+          "clipPath": "inset(0 100% 0 0)"
+        },
+        {
+          "clipPath": "inset(0 0 0 0)"
+        }
+      ],
+      "out": [
+        {
+          "opacity": 1
+        },
+        {
+          "opacity": 0.6
+        }
+      ],
+      "enter": "left"
+    }
+  },
+  {
+    "id": "none",
+    "name": "None",
+    "description": "Instant cut",
+    "config": {
+      "in": [],
+      "out": [],
+      "enter": "none"
+    }
+  }
 ]

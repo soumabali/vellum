@@ -1,13 +1,165 @@
 [
-  { "id": "title", "name": "Title", "description": "Opening slide. Big title, optional eyebrow, subtitle and author line in body.", "fields": ["eyebrow", "title", "subtitle", "body", "media"] },
-  { "id": "section", "name": "Section divider", "description": "Chapter break with a large number/eyebrow and title.", "fields": ["eyebrow", "title", "subtitle"] },
-  { "id": "content", "name": "Content", "description": "Title plus 2-6 bullets, each bullet can carry an icon and a short detail. Use body for a short lead paragraph.", "fields": ["eyebrow", "title", "body", "bullets"] },
-  { "id": "two_column", "name": "Two / three columns", "description": "2-4 cards side by side, each with icon, title, body. Good for pillars, features, options.", "fields": ["eyebrow", "title", "body", "columns"] },
-  { "id": "image_text", "name": "Image + text", "description": "Visual panel on one side, text on the other. media.asset may be an uploaded image URL; without one a designed icon panel is drawn from media.icon.", "fields": ["eyebrow", "title", "body", "bullets", "media"] },
-  { "id": "quote", "name": "Quote", "description": "One large quote with author and role.", "fields": ["quote", "eyebrow"] },
-  { "id": "stat", "name": "Big numbers", "description": "1-4 headline metrics as an infographic. value is a short string like \"42%\", \"$1.2M\", \"3x\". Optional trend up/down/flat and icon.", "fields": ["eyebrow", "title", "body", "stats"] },
-  { "id": "chart", "name": "Chart", "description": "Data chart (bar, hbar, line, area, donut) with a takeaway title and optional side notes in bullets.", "fields": ["eyebrow", "title", "body", "chart", "bullets"] },
-  { "id": "comparison", "name": "Comparison", "description": "Two sides (before/after, us/them, option A/B) with points and an optional verdict.", "fields": ["eyebrow", "title", "comparison"] },
-  { "id": "timeline", "name": "Timeline / process", "description": "3-6 sequential steps; use bullets where text is the step title and detail the description; eyebrow-style labels go in bullets[].label (e.g. Q1, Step 1).", "fields": ["eyebrow", "title", "bullets"] },
-  { "id": "closing", "name": "Closing", "description": "Final slide: takeaway title, subtitle, optional call to action.", "fields": ["eyebrow", "title", "subtitle", "cta"] }
+  {
+    "id": "title",
+    "name": "Title",
+    "description": "Opening slide. Big title, optional eyebrow, subtitle and author line in body. variant: orbit (default rings) | plain (type only, calm) | split (title left, tinted icon panel right). align: left|center.",
+    "fields": [
+      "eyebrow",
+      "title",
+      "subtitle",
+      "body",
+      "media"
+    ],
+    "variants": [
+      "orbit",
+      "plain",
+      "split"
+    ]
+  },
+  {
+    "id": "section",
+    "name": "Section divider",
+    "description": "Chapter break with a large number/eyebrow and title. align: left|center.",
+    "fields": [
+      "eyebrow",
+      "title",
+      "subtitle"
+    ]
+  },
+  {
+    "id": "content",
+    "name": "Content",
+    "description": "Title plus 2-6 bullets, each bullet can carry an icon and a short detail. Use body for a short lead paragraph. variant: list (default) | cards (bullets as a card grid).",
+    "fields": [
+      "eyebrow",
+      "title",
+      "body",
+      "bullets"
+    ],
+    "variants": [
+      "list",
+      "cards"
+    ]
+  },
+  {
+    "id": "two_column",
+    "name": "Two / three columns",
+    "description": "2-4 cards side by side, each with icon, title, body. Good for pillars, features, options. variant: cards (default) | plain (open columns with top rules) | filled (first card accent-filled).",
+    "fields": [
+      "eyebrow",
+      "title",
+      "body",
+      "columns"
+    ],
+    "variants": [
+      "cards",
+      "plain",
+      "filled"
+    ]
+  },
+  {
+    "id": "image_text",
+    "name": "Image + text",
+    "description": "Visual panel on one side, text on the other. media.asset may be an uploaded image URL; without one a designed icon panel is drawn from media.icon. media.side left|right. variant: split (default) | full_bleed (image fills the slide, text on a scrim panel).",
+    "fields": [
+      "eyebrow",
+      "title",
+      "body",
+      "bullets",
+      "media"
+    ],
+    "variants": [
+      "split",
+      "full_bleed"
+    ]
+  },
+  {
+    "id": "quote",
+    "name": "Quote",
+    "description": "One large quote with author and role. align: left|center.",
+    "fields": [
+      "quote",
+      "eyebrow"
+    ]
+  },
+  {
+    "id": "stat",
+    "name": "Big numbers",
+    "description": "1-4 headline metrics as an infographic. value is a short string like \"42%\", \"$1.2M\", \"3x\". Optional trend up/down/flat and icon. variant: cards (default) | plain (open numbers with rules).",
+    "fields": [
+      "eyebrow",
+      "title",
+      "body",
+      "stats"
+    ],
+    "variants": [
+      "cards",
+      "plain"
+    ]
+  },
+  {
+    "id": "chart",
+    "name": "Chart",
+    "description": "Data chart (bar, hbar, line, area, donut) with a takeaway title and optional side notes in bullets. variant: side (default, text left) | wide (title on top, chart full width).",
+    "fields": [
+      "eyebrow",
+      "title",
+      "body",
+      "chart",
+      "bullets"
+    ],
+    "variants": [
+      "side",
+      "wide"
+    ]
+  },
+  {
+    "id": "comparison",
+    "name": "Comparison",
+    "description": "Two sides (before/after, us/them, option A/B) with points and an optional verdict. variant: cards (default) | split (two full-height halves, the right one inverted).",
+    "fields": [
+      "eyebrow",
+      "title",
+      "comparison"
+    ],
+    "variants": [
+      "cards",
+      "split"
+    ]
+  },
+  {
+    "id": "timeline",
+    "name": "Timeline / process",
+    "description": "3-6 sequential steps; use bullets where text is the step title and detail the description; eyebrow-style labels go in bullets[].label (e.g. Q1, Step 1). variant: horizontal (default) | vertical (title left, steps stacked right).",
+    "fields": [
+      "eyebrow",
+      "title",
+      "bullets"
+    ],
+    "variants": [
+      "horizontal",
+      "vertical"
+    ]
+  },
+  {
+    "id": "closing",
+    "name": "Closing",
+    "description": "Final slide: takeaway title, subtitle, optional call to action. align: center (default) | left.",
+    "fields": [
+      "eyebrow",
+      "title",
+      "subtitle",
+      "cta"
+    ]
+  },
+  {
+    "id": "freeform",
+    "name": "Freeform canvas",
+    "description": "Free layout on a 12x8 grid: you place typed blocks (heading, text, list, stat, icon, image, chart, quote, card, badge, button, divider, spacer, shape, steps). Use it for hero slides, bento grids, infographics and anything the fixed layouts cannot express. See the freeform block catalogue.",
+    "fields": [
+      "blocks",
+      "background",
+      "density"
+    ]
+  }
 ]

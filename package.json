@@ -18,6 +18,7 @@
     "mock:openai": "node scripts/mock-openai.mjs",
     "keygen": "node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"",
     "deploy": "vite build && wrangler deploy",
+    "test:unit": "tsx scripts/unit.mts",
     "test:e2e": "node scripts/e2e.mjs"
   },
   "dependencies": {
@@ -53,6 +54,7 @@
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
     "react-useanimations": "^3.1.1",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
     "wrangler": "^4.171.0"

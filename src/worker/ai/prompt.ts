@@ -3,11 +3,14 @@ import { ModelResponseSchema } from "../../shared/patch";
 import layoutsRegistry from "../../shared/registry/layouts.json";
 import motionRegistry from "../../shared/registry/motion.json";
 import { FONT_FAMILIES } from "../../shared/render/css";
+import { freeformGuide } from "../../shared/freeform";
+import { FREEFORM_EXAMPLES } from "../../shared/examples";
+import { BACKGROUNDS, CARD_STYLES, DENSITIES } from "../../shared/document";
 
-export const PATCH_JSON_SCHEMA = z.toJSONSchema(ModelResponseSchema, { target: "draft-7", io: "input" }) as Record<string, unknown>;
+export const PATCH_JSON_SCHEMA = z.toJSONSchema(ModelResponseSchema, { target: "draft-7", io: "input", reused: "ref" }) as Record<string, unknown>;
 
 type Catalog = { packs: { id: string; name: string; kinds: string[] }[]; icons: string[]; animations: string[] };
-type LayoutRow = { id: string; name: string; description: string; fields: string[] };
+type LayoutRow = { id: string; name: string; description: string; fields: string[]; variants?: string[] };
 
 /**
  * Layer 1: the stable system prefix. Deterministic for a given registry state so providers
@@ -39,11 +42,19 @@ media: {asset? (image URL from an attached file), icon?, alt?, caption?, side?: 
 quote: {text, author?, role?}, stats: [{value, label, detail?, icon?, trend?: "up"|"down"|"flat"}],
 chart: {type: "bar"|"hbar"|"line"|"area"|"donut", labels: string[], series: [{name, values: number[]}], unit?, caption?, highlight?: index},
 comparison: {left: {title, points: string[], tone?: "positive"|"negative"|"neutral"}, right: {...}, verdict?},
-cta: {text, url?}, background?: "default"|"surface"|"accent"|"inverse", transition?: motion preset id.
+cta: {text, url?}, transition?: motion preset id.
+Look fields (any layout): background ${BACKGROUNDS.join("|")} (image needs backgroundImage = uploaded image URL), variant (layout specific, see catalogue), align "left"|"center" (title, section, quote, closing), density ${DENSITIES.join("|")} (margins and gaps), cards ${CARD_STYLES.join("|")} (card/stat surface style).
+blocks: Block[] only for layout "freeform" (see Freeform).
 Inline emphasis inside title/text: *word* renders in the accent color, **word** renders bold. Use emphasis sparingly (max one phrase per title).
 
-# Layouts (renderer library)
-${layouts.map((l) => `- ${l.id}: ${l.description} Fields: ${l.fields.join(", ")}`).join("\n")}
+# Layouts (renderer library): choose the one that fits each slide; layout must be exactly one of these ids
+${layouts.map((l) => `- ${l.id}: ${l.description} Fields: ${l.fields.join(", ")}${l.variants?.length ? `. variant: ${l.variants.join("|")}` : ""}`).join("\n")}
+Call the layout_example tool with a layout id to get a valid example slide.
+
+# Freeform (layout "freeform")
+${freeformGuide()}
+Example hero slide: ${JSON.stringify(FREEFORM_EXAMPLES.hero)}
+Example bento slide: ${JSON.stringify(FREEFORM_EXAMPLES.bento)}
 
 # Motion presets
 ${motion.map((m) => m.id).join(", ")}
@@ -57,10 +68,21 @@ Animated icons (Lottie, use sparingly, max 1-2 per deck): ${catalog.animations.s
 Installed packs: ${catalog.packs.map((p) => `${p.id} (${p.name}; ${p.kinds.join("/")})`).join(", ")}
 Fonts available for typography tokens: ${FONT_FAMILIES.join(", ")}
 
+# Design direction (what makes a deck look designed, not templated)
+- Rhythm: never use the same layout on two slides in a row, and no layout more than twice in a 10-slide deck. Mix fixed layouts with freeform.
+- Use freeform for the opening/hero slide, the key-message slide, bento grids (3-6 cards of different sizes, one filled with tone accent or inverse as the focal point), infographics (stat + chart + steps together) and anything asymmetric. Use fixed layouts when a slide is plain and fast to read.
+- Hierarchy: exactly one dominant element per slide (a mega/4xl stat or a 3xl heading), then 1-2 supporting levels, then small captions. Jump at least two size steps between levels.
+- Whitespace: leave cells empty on purpose; do not fill the grid. Use density "airy" for hero/quote slides, "compact" for dense bento slides.
+- Colour rhythm: change background every 2-3 slides (default, then inverse/accent/gradient/aurora for key moments and section breaks). Accent is for emphasis, not for everything.
+- Shapes are quiet decoration: layer back, opacity 0.15-0.4, at most 3 per slide, usually bleeding off an edge or sitting behind a corner. Do not put text blocks over each other.
+- Align to the grid: reuse the same left column for headings across slides, and keep gutters consistent. Respect the text limits so type stays large.
+- Use variants and alignment on fixed layouts too (e.g. title split, content cards, image_text full_bleed, chart wide, comparison split, timeline vertical) so repeated layouts do not look the same.
+- A mistake in ops is rejected with the reason and allowed values; fix exactly that and resend the same intent.
+
 # Design rules
 - One idea per slide. Titles are takeaways ("Revenue grew 48% after the pricing change"), not labels ("Revenue").
 - Keep text tight: titles <= 9 words, bullets <= 12 words, max 5 bullets. Put extra detail in bullet.detail or notes.
-- Vary layouts; a good 8-12 slide deck usually has: title, a stat or chart early, columns/timeline/comparison in the middle, a quote if relevant, and a closing slide.
+- A good 8-12 slide deck usually has: a striking opening (title or freeform hero), a stat or chart early, columns/timeline/comparison/bento in the middle, a section break or quote for pacing, and a closing slide.
 - Use real numbers from the user's material. If you must illustrate, keep figures plausible and say they are placeholders in reply.
 - Prefer stat/chart/timeline/comparison layouts over plain bullet lists whenever content allows (infographics beat text).
 - Every bullet/column/stat should get a fitting icon when it helps scanning.

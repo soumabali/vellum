@@ -80,9 +80,60 @@ check("undo restores previous revision (no model call)", u.status === 200 && u.j
 const r2 = await call(`/api/presentations/${pid}/redo`, { method: "POST" });
 check("redo", r2.status === 200 && r2.json.presentation.designSnapshot.colors.accent === "#3b82f6");
 
+// ---- Freeform layout ----
+const slidesOf = (r) => r.json.presentation?.document?.slides ?? [];
+const cf = await call(`/api/presentations/${pid}/chat`, { body: { text: "Add a freeform hero and bento slide after the title", activeSlideIds: ["s-title"] } });
+const hero = slidesOf(cf).find((s) => s.id === "s-ff-hero"), bento = slidesOf(cf).find((s) => s.id === "s-ff-bento");
+check("chat creates freeform slides", cf.status === 200 && hero?.layout === "freeform" && hero.blocks.length >= 4 && bento?.blocks?.some((b) => b.type === "card"), `status=${cf.status} ${cf.json.error ?? ""}`);
+check("schema_version is 2", cf.json.presentation?.document?.schema_version === 2);
+const heroIdx = slidesOf(cf).findIndex((s) => s.id === "s-ff-hero");
+check("freeform slide inserted after the title slide", heroIdx === 1);
+const cu = await call(`/api/presentations/${pid}/chat`, { body: { text: "Make the hero stat bigger", activeSlideIds: ["s-ff-hero"] } });
+const hero2 = slidesOf(cu).find((s) => s.id === "s-ff-hero");
+check("update_slide replaces freeform blocks", cu.status === 200 && hero2?.background === "gradient" && hero2.blocks.find((b) => b.type === "stat")?.value === "1,800");
+const ca = await call(`/api/presentations/${pid}/chat`, { body: { text: "Please add this with an alias layout" } });
+const alias = slidesOf(ca).find((s) => s.id === "s-ff-alias");
+check("unknown layout alias (bento) is repaired to freeform", ca.status === 200 && alias?.layout === "freeform" && (ca.json.repairs ?? []).some((n) => /bento/.test(n)), JSON.stringify(ca.json.repairs));
+const ci = await call(`/api/presentations/${pid}/chat`, { body: { text: "Add an invalid block gallery slide" } });
+check("invalid blocks are rejected, model retries with the error and succeeds", ci.status === 200 && !slidesOf(ci).some((s) => s.id === "s-ff-broken") && slidesOf(ci).some((s) => s.id === "s-ff-fixed"), `status=${ci.status} ${ci.json.error ?? ""}`);
+
+const goodDoc = structuredClone(cu.json.presentation.document);
+const badType = structuredClone(goodDoc); badType.slides.find((s) => s.id === "s-ff-hero").blocks[2].type = "gallery";
+let r = await call(`/api/presentations/${pid}/document`, { method: "PUT", body: { document: badType } });
+check("PUT rejects unknown block type and lists allowed types", r.status === 400 && /heading, text, list, stat/.test(r.json.error) && /blocks\.2\.type/.test(r.json.error), r.json.error?.slice(0, 160));
+const offGrid = structuredClone(goodDoc); Object.assign(offGrid.slides.find((s) => s.id === "s-ff-hero").blocks[2], { col: 10, w: 6 });
+r = await call(`/api/presentations/${pid}/document`, { method: "PUT", body: { document: offGrid } });
+check("PUT clamps a block that runs off the grid", r.status === 200 && (() => { const b = slidesOf(r).find((s) => s.id === "s-ff-hero").blocks[2]; return b.col + b.w - 1 <= 12; })());
+const stray = structuredClone(goodDoc); stray.slides.find((s) => s.id === "s-ff-hero").blocks[3].value = "9";
+r = await call(`/api/presentations/${pid}/document`, { method: "PUT", body: { document: stray } });
+check("PUT rejects a field the block type does not use", r.status === 400 && /not used by "text"/.test(r.json.error), r.json.error?.slice(0, 160));
+const overlap = structuredClone(goodDoc); overlap.slides.find((s) => s.id === "s-ff-hero").blocks.push({ type: "text", text: "On top", col: 1, row: 3, w: 4, h: 1 });
+r = await call(`/api/presentations/${pid}/document`, { method: "PUT", body: { document: overlap } });
+check("PUT rejects overlapping text blocks", r.status === 400 && /overlaps/.test(r.json.error), r.json.error?.slice(0, 160));
+const badLayout = structuredClone(goodDoc); badLayout.slides[0].layout = "carousel";
+r = await call(`/api/presentations/${pid}/document`, { method: "PUT", body: { document: badLayout } });
+check("PUT rejects unknown layout and lists layouts", r.status === 400 && /freeform/.test(r.json.error) && /timeline/.test(r.json.error), r.json.error?.slice(0, 120));
+const v1 = structuredClone(goodDoc); v1.schema_version = 1; v1.slides = v1.slides.filter((s) => s.layout !== "freeform");
+r = await call(`/api/presentations/${pid}/document`, { method: "PUT", body: { document: v1 } });
+check("schema v1 documents are accepted and migrated to v2", r.status === 200 && r.json.presentation.document.schema_version === 2);
+r = await call(`/api/presentations/${pid}/document`, { method: "PUT", body: { document: goodDoc } }); // restore the freeform deck
+check("restored freeform deck", r.status === 200 && slidesOf(r).some((s) => s.layout === "freeform"));
+// Variants + backgrounds on fixed layouts
+const variant = structuredClone(goodDoc); const tl = variant.slides.find((s) => s.layout === "timeline"); tl.variant = "vertical"; tl.density = "airy";
+variant.slides.find((s) => s.id === "s-title").variant = "split"; variant.slides.find((s) => s.id === "s-title").background = "gradient";
+r = await call(`/api/presentations/${pid}/document`, { method: "PUT", body: { document: variant } });
+check("variants/background/density accepted on fixed layouts", r.status === 200);
+const badVariant = structuredClone(goodDoc); badVariant.slides.find((s) => s.layout === "timeline").variant = "spiral";
+r = await call(`/api/presentations/${pid}/document`, { method: "PUT", body: { document: badVariant } });
+check("PUT rejects a variant the layout does not have", r.status === 400 && /horizontal, vertical/.test(r.json.error), r.json.error?.slice(0, 140));
+await call(`/api/presentations/${pid}/document`, { method: "PUT", body: { document: variant } });
+const prevHtml = await (await call(`/api/presentations/${pid}/preview`, { raw: true })).text();
+check("studio preview renders freeform blocks", prevHtml.includes('class="ff"') && prevHtml.includes("fb-card") && prevHtml.includes("fb-stat"));
+
 // Save checkpoint
+const revBeforeSave = (await call(`/api/presentations/${pid}`)).json.revisions.current;
 const sv = await call(`/api/presentations/${pid}/save`, { body: { label: "Before publish" } });
-check("save checkpoint revision", sv.status === 200 && sv.json.revisions.current === r2.json.revisions.current + 1);
+check("save checkpoint revision", sv.status === 200 && sv.json.revisions.current === revBeforeSave + 1);
 
 // Preview requires auth; draft not public
 const slug = sv.json.presentation.slug;
@@ -99,6 +150,11 @@ check("public response has X-Robots-Tag noindex", /noindex/.test(pubRes.headers.
 check("published HTML has robots meta", html.includes('name="robots" content="noindex'));
 check("published HTML contains no token", !html.includes("sk-test-local"));
 check("published HTML has no external CDN refs", !/https?:\/\/(cdn|fonts\.googleapis|unpkg|jsdelivr)/.test(html));
+check("published HTML renders freeform grid + blocks", html.includes('class="ff"') && html.includes("fb-card") && html.includes('data-count="1800"') && html.includes("l-freeform"));
+check("published freeform HTML has no external links/scripts", !/<link\b/i.test(html) && !/<script[^>]+src="https?:/i.test(html) && !/(src|href)="https?:\/\//i.test(html) && !/url\((["']?)https?:/i.test(html));
+check("published HTML has a no-JS fallback", html.includes("<noscript><style>") && /visibility:visible/.test(html.split("<noscript>")[1] ?? ""));
+check("published HTML has reduced-motion rule", html.includes("prefers-reduced-motion: reduce"));
+check("model text never reaches the page as raw HTML", !/<script>alert|onerror=/i.test(html));
 const robots = await fetch(`${BASE}/robots.txt`);
 check("robots.txt disallows all", (await robots.text()).includes("Disallow: /") && /noindex/.test(robots.headers.get("x-robots-tag") ?? ""));
 const spa = await fetch(`${BASE}/`);

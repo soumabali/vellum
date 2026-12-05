@@ -55,8 +55,12 @@ included in published HTML.
 
 ```bash
 npm run mock:openai &      # in another terminal, with npm run dev running
-node scripts/e2e.mjs       # 29 end-to-end checks: auth, settings test, design system, snapshot,
-                           # chat create + patch, undo/redo, save, publish, noindex, draft privacy
+node scripts/e2e.mjs       # 48 end-to-end checks: auth, settings test, design system, snapshot,
+                           # chat create + patch, undo/redo, freeform create/update/reject/repair,
+                           # save, publish (no external links, no-JS fallback), noindex, draft privacy
+npm run test:unit          # pure checks: every example/showcase slide validates on every preset, repair, fit,
+                           # v1 -> v2 migration, deterministic prompt prefix
+node scripts/showcase.mjs  # builds + publishes the sample deck (freeform mixed with fixed layouts) on a LOCAL server
 python scripts/ui-shots.py <presentationId> <slug> <designSystemId> <outdir>   # Playwright UI walkthrough
 npm run typecheck          # (tsc -p tsconfig.worker.json && tsc -p tsconfig.app.json)
 ```
@@ -100,14 +104,36 @@ tokens into `presentations.design_snapshot`. Chat can tweak that copy (`set_toke
 system; editing the system later does not change existing decks.
 
 ### Document, patches, revisions
-`src/shared/document.ts` defines the v1 document (`schema_version: 1`) and `migrateDocument()` for future
-versions. The model returns `{reply, ops[]}` (`set_title`, `add_slide`, `update_slide`, `replace_slide`,
+`src/shared/document.ts` defines the document (`schema_version: 2`) and `migrateDocument()`. v2 only adds optional
+fields (freeform `blocks`, slide `variant`/`align`/`density`/`cards`/`backgroundImage`, more `background` values), so a
+v1 document is already valid; migration just stamps the version. Unknown future versions are rejected. The model returns `{reply, ops[]}` (`set_title`, `add_slide`, `update_slide`, `replace_slide`,
 `remove_slide`, `move_slide`, `set_tokens`); `src/shared/patch.ts` validates and applies them as a pure function.
 Every successful apply writes a revision; undo/redo move a pointer (no model call). "Save" writes a named checkpoint.
 
+### Layouts and the freeform canvas
+Fixed layouts (title, section, content, two_column, image_text, quote, stat, chart, comparison, timeline, closing)
+each have **variants** (listed in `src/shared/registry/layouts.json`, e.g. title `orbit|plain|split`, content
+`list|cards`, two_column `cards|plain|filled`, image_text `split|full_bleed`, stat `cards|plain`, chart `side|wide`,
+comparison `cards|split`, timeline `horizontal|vertical`) plus per-slide `align`, `density`, `cards` style and
+`background` (default, surface, accent, inverse, gradient, aurora, dots, grid, image).
+
+The **`freeform`** layout is a 12 x 8 grid canvas of typed blocks (`src/shared/freeform.ts`): heading, text
+(body/lead/eyebrow/caption/label), list (bullets/numbered/check/icons/plain), stat (count-up), icon, image, chart,
+quote, card (outline/solid/glass/flat container, row or column), badge, button, divider, spacer, shape (blob, ring,
+arc, wave, glow, gradient, dots, grid, stripes...), steps (timeline row). Each block has grid placement
+(`col,row,w,h`), `align/valign`, `size` (token type scale, never px), `tone` (default, muted, accent, inverse,
+surface, soft, c1..c6), `enter` (entrance from the motion preset; `auto` follows the deck preset) and `order`
+(stagger). The model never writes HTML/CSS: blocks are data, the renderer owns the markup, every colour/size comes
+from the design tokens, and all text is escaped.
+
+Validation (`patch.ts` -> `repairSlide` -> strict zod -> `fitBlocks`): harmless slips are repaired (layout/field
+aliases, nulls, off-grid placement is clamped, size shrunk when text clearly overflows its cells) and reported as
+`repairs`; anything else is rejected with the path and the allowed values, and the model gets one to three retry
+rounds with that message. Text blocks may not overlap each other; cards, images and shapes may be layered.
+Manual JSON edits (`PUT /document`) use the same pipeline.
+
 ### Renderer (`src/shared/render/`)
-11 layouts (title, section, content, two/three columns, image + text, quote, big numbers, chart, comparison,
-timeline, closing), themed by tokens through CSS variables. Built-in SVG charts (bar, horizontal bar, line, area,
+Themed by tokens through CSS variables. Built-in SVG charts (bar, horizontal bar, line, area,
 donut) animate with CSS; stats count up; slide transitions use the Web Animations API with presets from the motion
 registry; element entrances are staggered. `prefers-reduced-motion` disables all of it. A print stylesheet outputs
 one slide per page. The deck runtime is inline and dependency-free; Chart.js / Lottie scripts are only included
@@ -115,7 +141,10 @@ when a deck uses them.
 
 ### Chat context (token budget)
 `src/worker/ai/context.ts` + `prompt.ts` + `run.ts` build each request in layers:
-1. **Stable system prefix**: renderer contract, layout catalog, compact asset index (names only), patch schema.
+1. **Stable system prefix**: renderer contract, full layout catalogue with variants, the freeform block schema +
+   two compact example slides, design-direction rules (rhythm, hierarchy, whitespace), compact asset index (names
+   only). About 4.2K tokens, byte-identical across requests. The patch JSON schema is sent as `response_format`
+   (layout and block types are enums); a `layout_example` tool returns a valid example for any layout id.
    Deterministic, so providers can prompt-cache it (the mock logs "same prefix -> cache hit").
 2. **Token snapshot** as compact JSON (not CSS).
 3. **Deck outline**: `n, id, layout, one-line summary` for every slide.

@@ -37,6 +37,26 @@ function deck(topic) {
   ];
 }
 
+// Freeform slides the way a model would write them (valid), plus a deliberately broken variant.
+const HERO = { id: "s-ff-hero", layout: "freeform", background: "aurora", density: "airy", blocks: [
+  { type: "shape", shape: "blob", tone: "accent", opacity: 0.3, col: 6, row: 1, w: 7, h: 8, bleed: true },
+  { type: "text", variant: "eyebrow", text: "Traction", col: 1, row: 2, w: 5, h: 1 },
+  { type: "stat", value: "1,200", label: "Active subscribers, up from 150 in January", size: "mega", col: 1, row: 3, w: 8, h: 3, valign: "center" },
+  { type: "text", variant: "lead", text: "Growth is compounding at 38% a month.", col: 1, row: 6, w: 5, h: 2 },
+] };
+const BENTO = { id: "s-ff-bento", layout: "freeform", blocks: [
+  { type: "heading", text: "Why subscribers *stay*", size: "2xl", col: 1, row: 1, w: 8, h: 2 },
+  { type: "card", variant: "solid", tone: "accent", col: 1, row: 3, w: 5, h: 5, valign: "end", blocks: [{ type: "icon", icon: "star", size: "2xl" }, { type: "stat", value: "4.8", label: "average rating", size: "4xl", tone: "default" }] },
+  { type: "card", col: 6, row: 3, w: 7, h: 2, blocks: [{ type: "heading", text: "Roasted to order", size: "l" }, { type: "text", text: "Beans ship within 48 hours of roasting.", variant: "caption" }] },
+  { type: "card", variant: "glass", col: 6, row: 5, w: 3, h: 3, blocks: [{ type: "stat", value: "92%", label: "delivered in 2 days", size: "2xl" }] },
+  { type: "card", tone: "inverse", variant: "solid", col: 9, row: 5, w: 4, h: 3, valign: "end", blocks: [{ type: "quote", text: "Better than my local cafe.", author: "Rani", size: "l" }] },
+] };
+// Invalid on purpose: unknown block type, field not used by the block, and a block that runs off the grid.
+const BROKEN = { id: "s-ff-broken", layout: "freeform", blocks: [
+  { type: "gallery", col: 1, row: 1, w: 4, h: 2 },
+  { type: "heading", text: "Broken", col: 10, row: 1, w: 6, h: 1, value: "3" },
+] };
+
 function plan(body) {
   const msgs = body.messages ?? body.input ?? [];
   const textOf = (m) => typeof m.content === "string" ? m.content : (m.content ?? []).map((p) => p.text ?? "").join("");
@@ -46,7 +66,9 @@ function plan(body) {
   if (sys && /^Summarize this presentation-editing/.test(textOf(sys))) return { text: "User is building a seed pitch deck for a Bali coffee roastery (Kopi Kintamani) raising $500K; asked for a line chart and a blue accent." };
   const last = [...msgs].reverse().find((m) => m.role === "user");
   const userText = textOf(last ?? {});
-  const request = (userText.match(/<request>([\s\S]*?)<\/request>/) ?? [])[1] ?? userText;
+  // After a rejected patch the last user turn is the error message; keep answering the original request.
+  const reqMsg = [...msgs].reverse().find((m) => m.role === "user" && /<request>/.test(textOf(m)));
+  const request = ((textOf(reqMsg ?? last ?? {}).match(/<request>([\s\S]*?)<\/request>/) ?? [])[1]) ?? userText;
   const empty = /\(empty deck\)/.test(userText);
   const hadTool = msgs.some((m) => m.role === "tool" || m.type === "function_call_output");
   const files = (userText.match(/<attached_files>(.*?)<\/attached_files>/) ?? [])[1];
@@ -55,6 +77,15 @@ function plan(body) {
     return { tool: { name: "read_file", arguments: JSON.stringify({ file_id: f.id, offset: 0, length: 4000 }) } };
   }
   if (empty) return { json: { reply: "I drafted an 8-slide seed pitch: problem, traction stats, revenue chart, model, use of funds, roadmap and a closing ask. Figures come from your brief.", ops: deck("Kopi Kintamani: Seed Pitch") } };
+  const failedBefore = /could not be applied/.test(textOf([...msgs].reverse().find((m) => m.role === "user") ?? {}));
+  if (/invalid block/i.test(request)) {
+    return failedBefore
+      ? { json: { reply: "Fixed: used a supported block and kept it on the grid.", ops: [{ op: "add_slide", after: null, slide: { ...BENTO, id: "s-ff-fixed" } }] } }
+      : { json: { reply: "Adding a gallery slide.", ops: [{ op: "add_slide", after: null, slide: BROKEN }] } };
+  }
+  if (/alias layout/i.test(request)) return { json: { reply: "Added a bento slide.", ops: [{ op: "add_slide", after: null, slide: { ...BENTO, id: "s-ff-alias", layout: "bento" } }] } };
+  if (/freeform/i.test(request)) return { json: { reply: "Added a freeform hero and a bento grid.", ops: [{ op: "add_slide", after: "s-title", slide: HERO }, { op: "add_slide", after: "s-ff-hero", slide: BENTO }] } };
+  if (/hero stat/i.test(request)) return { json: { reply: "Updated the hero.", ops: [{ op: "update_slide", id: "s-ff-hero", set: { background: "gradient", blocks: [...HERO.blocks.slice(0, 2), { type: "stat", value: "1,800", label: "Subscribers today", size: "mega", col: 1, row: 3, w: 8, h: 3, valign: "center" }, HERO.blocks[3]] } }] } };
   const focus = JSON.parse((userText.match(/<focus_slides>(.*?)<\/focus_slides>/) ?? [, "[]"])[1]);
   const ops = [];
   const hex = request.match(/#[0-9a-fA-F]{6}/)?.[0];

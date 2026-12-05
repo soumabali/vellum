@@ -3,9 +3,10 @@ import type { Db } from "../db";
 import { schema } from "../db";
 import type { Env } from "../env";
 import { decryptSecret } from "../lib/crypto";
-import { migrateDocument, type PresentationDocument } from "../../shared/document";
+import { LAYOUT_IDS, migrateDocument, type PresentationDocument } from "../../shared/document";
+import { FREEFORM_EXAMPLES, LAYOUT_EXAMPLES } from "../../shared/examples";
 import { normalizeTokens } from "../../shared/tokens";
-import { applyPatch, ModelResponseSchema, PatchError, type ModelResponse } from "../../shared/patch";
+import { applyPatch, parseModelResponse, PatchError, type ModelResponse } from "../../shared/patch";
 import { AiError, createAdapter, DEFAULT_CAPABILITIES, type AiConfig, type Msg, type ToolDef, type Usage } from "./adapter";
 import { buildMessages, RECENT_TURNS } from "./context";
 import { buildSystemPrefix, PATCH_JSON_SCHEMA } from "./prompt";
@@ -27,6 +28,7 @@ export async function loadAiConfig(db: Db, env: Env, userId: string): Promise<Ai
 const TOOLS: ToolDef[] = [
   { name: "read_file", description: "Read a slice of an attached file's extracted text.", parameters: { type: "object", properties: { file_id: { type: "string" }, offset: { type: "integer", minimum: 0 }, length: { type: "integer", minimum: 100, maximum: 12000 } }, required: ["file_id"] } },
   { name: "get_slides", description: "Get full JSON for slides that are not in <focus_slides>.", parameters: { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"] } },
+  { name: "layout_example", description: "Get a valid example slide JSON for a layout id (for freeform also pick hero, bento or infographic).", parameters: { type: "object", properties: { layout: { type: "string", enum: [...LAYOUT_IDS] }, style: { type: "string", enum: Object.keys(FREEFORM_EXAMPLES) } }, required: ["layout"] } },
   { name: "search_icons", description: "Search installed icon packs by keyword. Returns icon ids.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
 ];
 
@@ -38,7 +40,7 @@ async function systemPrefix(db: Db) {
   return prefixCache.value;
 }
 
-function parseModelJson(content: string): ModelResponse {
+function parseModelJson(content: string) {
   const trimmed = content.trim().replace(/^```(?:json)?\s*/i, "").replace(/```$/, "");
   let json: unknown;
   try { json = JSON.parse(trimmed); } catch {
@@ -46,9 +48,7 @@ function parseModelJson(content: string): ModelResponse {
     if (!m) throw new PatchError("Response was not JSON.");
     json = JSON.parse(m[0]);
   }
-  const parsed = ModelResponseSchema.safeParse(json);
-  if (!parsed.success) throw new PatchError(parsed.error.issues.slice(0, 6).map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
-  return parsed.data;
+  return parseModelResponse(json);
 }
 
 export interface ChatInput { text: string; activeSlideIds?: string[]; imageDataUrls?: string[] }
@@ -92,6 +92,12 @@ export async function runChat(db: Db, env: Env, user: User, pres: Presentation, 
       return JSON.stringify({ name: f.name, offset: off, total_chars: f.charCount, text: f.extractedText.slice(off, off + len), more: off + len < f.charCount });
     }
     if (name === "get_slides") return JSON.stringify(doc.slides.filter((s) => (args.ids ?? []).includes(s.id)));
+    if (name === "layout_example") {
+      const id = String(args.layout ?? "");
+      if (!LAYOUT_IDS.includes(id)) return `Unknown layout "${id}". Use one of: ${LAYOUT_IDS.join(", ")}`;
+      const ex = id === "freeform" && FREEFORM_EXAMPLES[String(args.style ?? "")] ? FREEFORM_EXAMPLES[String(args.style)] : LAYOUT_EXAMPLES[id];
+      return JSON.stringify(ex);
+    }
     if (name === "search_icons") return JSON.stringify((await searchAssets(db, String(args.query ?? ""), "icon", 40)).map((a) => a.id));
     return `Unknown tool ${name}`;
   }
@@ -99,6 +105,7 @@ export async function runChat(db: Db, env: Env, user: User, pres: Presentation, 
   let response: ModelResponse | null = null;
   let result: ReturnType<typeof applyPatch> | null = null;
   let lastError = "";
+  let repairNotes: string[] = [];
   for (let round = 0; round < 6 && !result; round++) {
     const r = await adapter.complete({ messages: convo, tools: TOOLS, jsonSchema: { name: "vellum_patch", schema: PATCH_JSON_SCHEMA }, cacheKey: `vellum:${user.id}`, maxOutputTokens: 32000 });
     add(r.usage);
@@ -111,8 +118,10 @@ export async function runChat(db: Db, env: Env, user: User, pres: Presentation, 
       continue;
     }
     try {
-      response = parseModelJson(r.content);
+      const parsed = parseModelJson(r.content);
+      response = parsed.response;
       result = applyPatch(doc, tokens, response.ops);
+      repairNotes = [...new Set([...parsed.notes, ...result.notes])].slice(0, 12);
     } catch (e) {
       lastError = e instanceof Error ? e.message : String(e);
       if (round >= 3) break;
@@ -132,14 +141,14 @@ export async function runChat(db: Db, env: Env, user: User, pres: Presentation, 
   let revision = pres.revision;
   const [asst] = await db.insert(schema.presentationMessages).values({
     userId: user.id, presentationId: pres.id, seq: asstSeq, role: "assistant", content: response.reply,
-    meta: { ops: response.ops.length, opTypes: response.ops.map((o) => o.op), usage, focusIds, estimatedTokens, tools: toolLog },
+    meta: { ops: response.ops.length, opTypes: response.ops.map((o) => o.op), usage, focusIds, estimatedTokens, tools: toolLog, repairs: repairNotes },
   }).returning({ id: schema.presentationMessages.id });
   if (changed) {
     revision = await commitRevision(db, pres, result.document, result.tokens, "ai", { label: input.text.slice(0, 120), patch: response.ops, messageId: asst.id });
-    await db.update(schema.presentationMessages).set({ meta: { ops: response.ops.length, opTypes: response.ops.map((o) => o.op), usage, focusIds, estimatedTokens, tools: toolLog, revision } })
+    await db.update(schema.presentationMessages).set({ meta: { ops: response.ops.length, opTypes: response.ops.map((o) => o.op), usage, focusIds, estimatedTokens, tools: toolLog, repairs: repairNotes, revision } })
       .where(eq(schema.presentationMessages.id, asst.id));
   }
-  return { reply: response.reply, ops: response.ops, revision, changed, usage, focusIds, estimatedTokens, userSeq };
+  return { reply: response.reply, ops: response.ops, revision, changed, usage, focusIds, estimatedTokens, userSeq, repairs: repairNotes };
 }
 
 /**

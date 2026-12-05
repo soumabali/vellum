@@ -18,6 +18,8 @@ export interface SlideCtx {
   index: number;
   total: number;
   sectionNo: number;
+  /** Default entrance style from the active motion preset (freeform blocks). */
+  enter: string;
 }
 
 const FALLBACK = { viewBox: "0 0 256 256", mode: "fill" as const, variants: { outline: '<circle cx="128" cy="128" r="56"/>' } };
@@ -35,7 +37,7 @@ const lead = (txt: string | undefined, d: number, tag = "p") => (txt ? `<${tag} 
 const grid = (n: number) => `grid-template-columns:repeat(${Math.max(1, n)},minmax(0,1fr))`;
 
 /** Splits "42%" -> data for a JS count-up (prefix/number/suffix). */
-function countAttr(v: string) {
+export function countAttr(v: string) {
   const m = v.match(/^([^\d-]*)(-?\d[\d,]*\.?\d*)(.*)$/);
   if (!m) return "";
   const num = parseFloat(m[2].replace(/,/g, ""));
@@ -48,7 +50,10 @@ export const LAYOUT_RENDERERS: Record<string, (s: Slide, ctx: SlideCtx) => strin
   title(s, ctx) {
     const orbit = `<svg class="orbit" viewBox="0 0 980 980" aria-hidden="true"><circle class="core" cx="490" cy="490" r="170"/><circle cx="490" cy="490" r="260"/><g class="rot"><circle class="o1" cx="490" cy="490" r="370"/><circle class="dot1" cx="860" cy="490" r="16"/></g><g class="rot2"><circle cx="490" cy="490" r="470"/><circle class="dot2" cx="490" cy="20" r="11"/><circle class="dot3" cx="157" cy="823" r="8"/></g></svg>`;
     const centerIcon = s.media?.icon ? `<div class="orbit-icon a" style="--d:2">${icon(s.media.icon, ctx)}</div>` : "";
-    return `${orbit}${centerIcon}<div class="frame">${eyebrow(s)}<h1 class="a" style="--d:1">${rich(s.title)}</h1>${lead(s.subtitle, 2)}</div>${s.body ? `<div class="byline a" style="--d:3">${rich(s.body)}</div>` : ""}`;
+    const panel = s.variant === "split"
+      ? `<div class="tpanel a" style="--d:1"><svg class="rings" viewBox="0 0 800 1080" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><circle cx="400" cy="540" r="170"/><circle cx="400" cy="540" r="290"/><circle cx="400" cy="540" r="410"/><circle cx="400" cy="540" r="540"/></svg><div class="big">${icon(s.media?.icon ?? "sparkle", ctx)}</div></div>`
+      : "";
+    return `${orbit}${centerIcon}${panel}<div class="frame">${eyebrow(s)}<h1 class="a" style="--d:1">${rich(s.title)}</h1>${lead(s.subtitle, 2)}</div>${s.body ? `<div class="byline a" style="--d:3">${rich(s.body)}</div>` : ""}`;
   },
   section(s, ctx) {
     return `<div class="num" aria-hidden="true">${String(ctx.sectionNo).padStart(2, "0")}</div><div class="frame"><div class="rule a"></div>${eyebrow(s, 1)}<h2 class="a" style="--d:2">${rich(s.title)}</h2>${lead(s.subtitle, 3)}</div>`;
@@ -59,6 +64,11 @@ export const LAYOUT_RENDERERS: Record<string, (s: Slide, ctx: SlideCtx) => strin
     const list = items.length
       ? `<ul class="blist${dense ? " dense" : ""}">${items.map((b, i) => `<li class="a" style="--d:${i + 2}">${b.icon ? `<span class="chip">${icon(b.icon, ctx)}</span>` : `<span class="n">${String(i + 1).padStart(2, "0")}</span>`}<div><div class="t">${rich(b.text)}</div>${b.detail ? `<div class="dt">${rich(b.detail)}</div>` : ""}</div></li>`).join("")}</ul>`
       : "";
+    if (s.variant === "cards" && items.length) {
+      const cols = items.length <= 3 ? items.length : items.length === 4 ? 2 : 3;
+      const cards = `<div class="bcards n${items.length}" style="${grid(cols)}">${items.map((b, i) => `<div class="card a" style="--d:${i + 2}">${b.icon ? `<span class="chip">${icon(b.icon, ctx)}</span>` : `<span class="n">${String(i + 1).padStart(2, "0")}</span>`}<div class="t">${rich(b.text)}</div>${b.detail ? `<div class="dt">${rich(b.detail)}</div>` : ""}</div>`).join("")}</div>`;
+      return `<div class="frame cards-v"><div class="head"><div>${eyebrow(s)}<h2 class="a" style="--d:1">${rich(s.title)}</h2></div>${lead(s.body, 2)}</div>${cards}</div>`;
+    }
     return `<div class="frame${items.length ? "" : " solo"}"><div>${eyebrow(s)}<h2 class="a" style="--d:1">${rich(s.title)}</h2>${lead(s.body, 2)}</div>${list}</div>`;
   },
   two_column(s, ctx) {
@@ -95,7 +105,7 @@ export const LAYOUT_RENDERERS: Record<string, (s: Slide, ctx: SlideCtx) => strin
     if (c) {
       chartHtml = ctx.t.charts.engine === "chartjs"
         ? `<canvas data-chartjs="${esc(JSON.stringify(c))}"></canvas>`
-        : svgChart(c, ctx.t);
+        : s.variant === "wide" ? svgChart(c, ctx.t, 1560, c.series.length > 1 ? 400 : 450) : svgChart(c, ctx.t);
     }
     const notes = s.bullets?.length ? `<ul class="notes">${s.bullets.map((b, i) => `<li class="a" style="--d:${i + 3}"><span>${rich(b.text)}</span></li>`).join("")}</ul>` : "";
     return `<div class="frame"><div>${eyebrow(s)}<h2 class="a" style="--d:1">${rich(s.title)}</h2>${lead(s.body, 2)}${notes}</div><div class="card chart-card a" style="--d:2">${chartHtml}${c?.caption ? `<div class="cap">${esc(c.caption)}</div>` : ""}</div></div>`;
@@ -111,7 +121,7 @@ export const LAYOUT_RENDERERS: Record<string, (s: Slide, ctx: SlideCtx) => strin
   },
   timeline(s, ctx) {
     const steps = s.bullets ?? [];
-    return `<div class="frame">${eyebrow(s)}<h2 class="a" style="--d:1">${rich(s.title)}</h2><div class="tl" style="${grid(steps.length)}">${steps.map((b, i) => `<div class="step a" style="--d:${i + 2}"><div class="node">${b.icon ? icon(b.icon, ctx) : `<b>${i + 1}</b>`}</div><div class="lbl">${esc(b.label ?? `Step ${i + 1}`)}</div><div class="t">${rich(b.text)}</div>${b.detail ? `<div class="dt">${rich(b.detail)}</div>` : ""}</div>`).join("")}</div></div>`;
+    return `<div class="frame"><div class="head">${eyebrow(s)}<h2 class="a" style="--d:1">${rich(s.title)}</h2></div><div class="tl" style="${grid(steps.length)}">${steps.map((b, i) => `<div class="step a" style="--d:${i + 2}"><div class="node">${b.icon ? icon(b.icon, ctx) : `<b>${i + 1}</b>`}</div><div class="lbl">${esc(b.label ?? `Step ${i + 1}`)}</div><div class="t">${rich(b.text)}</div>${b.detail ? `<div class="dt">${rich(b.detail)}</div>` : ""}</div>`).join("")}</div></div>`;
   },
   closing(s, ctx) {
     const cta = s.cta ? (() => {

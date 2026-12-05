@@ -3,7 +3,8 @@ import { z } from "zod";
 import { and, asc, desc, eq } from "drizzle-orm";
 import type { AppEnv } from "../env";
 import { schema } from "../db";
-import { DocumentSchema, emptyDocument, migrateDocument } from "../../shared/document";
+import { DocumentSchema, SCHEMA_VERSION, emptyDocument, migrateDocument } from "../../shared/document";
+import { PatchError, buildValidSlide, formatIssues } from "../../shared/patch";
 import { normalizeTokens, DESIGN_PRESETS } from "../../shared/tokens";
 import { demoDocument } from "../../shared/demo";
 import { renderPresentation } from "../services/render";
@@ -37,6 +38,11 @@ presentations.post("/", async (c) => {
   return c.json({ presentation: { ...p, revision: 1 } });
 });
 
+/** Stored documents may predate the current schema version; the client always sees the current one. */
+function upgraded(doc: unknown) {
+  try { return migrateDocument(doc); } catch { return doc; }
+}
+
 async function full(c: { var: AppEnv["Variables"] }, id: string) {
   const { db, user } = c.var;
   const p = await getOwned(db, user.id, id);
@@ -49,7 +55,7 @@ async function full(c: { var: AppEnv["Variables"] }, id: string) {
     revisionBounds(db, p.id),
   ]);
   const { chatSummary, ...rest } = p;
-  return { presentation: { ...rest, designSnapshot: normalizeTokens(p.designSnapshot), hasSummary: !!chatSummary }, messages: messages.filter((m) => m.role === "user" || m.role === "assistant"), files, revisions: { current: p.revision, ...bounds } };
+  return { presentation: { ...rest, document: upgraded(p.document), designSnapshot: normalizeTokens(p.designSnapshot), hasSummary: !!chatSummary }, messages: messages.filter((m) => m.role === "user" || m.role === "assistant"), files, revisions: { current: p.revision, ...bounds } };
 }
 
 presentations.get("/:id", async (c) => {
@@ -114,7 +120,7 @@ presentations.post("/:id/chat", async (c) => {
       catch (e) { console.error("summarize failed", (e as Error).message); }
       finally { await bg.client.end({ timeout: 5 }).catch(() => {}); }
     })());
-    return c.json({ reply: r.reply, changed: r.changed, revision: r.revision, opCount: r.ops.length, usage: r.usage, focusIds: r.focusIds, estimatedTokens: r.estimatedTokens, ...(await full(c, p.id)) });
+    return c.json({ reply: r.reply, changed: r.changed, revision: r.revision, opCount: r.ops.length, usage: r.usage, focusIds: r.focusIds, estimatedTokens: r.estimatedTokens, repairs: r.repairs, ...(await full(c, p.id)) });
   } catch (e) {
     if (e instanceof AiNotConfigured) return c.json({ error: e.message, code: "ai_not_configured" }, 400);
     if (e instanceof AiError) return c.json({ error: e.message, ...(await full(c, p.id)) }, e.status as 422);
@@ -168,9 +174,21 @@ presentations.put("/:id/document", async (c) => {
   const p = await getOwned(db, user.id, c.req.param("id"));
   if (!p) return c.json({ error: "Not found" }, 404);
   const body = (await c.req.json().catch(() => ({}))) as { document?: unknown };
-  const doc = DocumentSchema.safeParse(body.document);
-  if (!doc.success) return c.json({ error: doc.error.issues.slice(0, 5).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") }, 400);
-  await commitRevision(db, p, doc.data, normalizeTokens(p.designSnapshot), "manual", { label: "Edited JSON" });
+  // v1 documents are accepted and upgraded; slides go through the same repair + validation + fit as AI patches
+  const raw = (body.document ?? {}) as { slides?: unknown[] };
+  const tokens = normalizeTokens(p.designSnapshot);
+  const notes: string[] = [];
+  let doc: ReturnType<typeof DocumentSchema.parse>;
+  try {
+    const slides = Array.isArray(raw.slides) ? raw.slides.map((s, i) => buildValidSlide(s, `slides.${i}`, tokens, notes)) : raw.slides;
+    const parsed = DocumentSchema.safeParse({ ...raw, slides, schema_version: SCHEMA_VERSION });
+    if (!parsed.success) return c.json({ error: formatIssues(parsed.error.issues as never) }, 400);
+    doc = parsed.data;
+  } catch (e) {
+    if (e instanceof PatchError) return c.json({ error: e.message }, 400);
+    throw e;
+  }
+  await commitRevision(db, p, doc, tokens, "manual", { label: "Edited JSON" });
   return c.json(await full(c, p.id));
 });
 
