@@ -6,6 +6,7 @@ import { schema } from "../db";
 import { hashPassword, verifyPassword } from "../lib/crypto";
 import { clearRateLimit, clientIp, pruneRateLimits, rateLimit } from "../lib/security";
 import { createSession, destroySession, endImpersonation, loadUser } from "../middleware/auth";
+import { deleteUploadObjects } from "../services/uploads";
 
 export const auth = new Hono<AppEnv>();
 
@@ -95,6 +96,9 @@ auth.post("/delete-account", async (c) => {
   if (!body.success || !user.passwordHash || !(await verifyPassword(body.data.password, user.passwordHash))) return c.json({ error: "Incorrect password." }, 401);
   const rows = await c.var.db.select({ key: schema.presentations.publishedKey }).from(schema.presentations).where(eq(schema.presentations.userId, user.id));
   for (const r of rows) if (r.key) await c.env.BUCKET.delete(r.key);
+  // Uploaded HTML (original + served copy + assets) goes too; insight notes stay (design patterns only, no user link).
+  const ups = await c.var.db.select().from(schema.uploads).where(eq(schema.uploads.userId, user.id));
+  for (const u of ups) await deleteUploadObjects(c.env, c.var.db, u);
   await c.var.db.insert(schema.auditLog).values({ actorId: null, actorEmail: user.email, action: "user.self_delete", targetEmail: user.email, ip: clientIp(c) });
   await c.var.db.delete(schema.users).where(eq(schema.users.id, user.id)); // cascades sessions, decks, settings
   await destroySession(c);

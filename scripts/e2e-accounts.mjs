@@ -299,6 +299,8 @@ check("self-delete", (await C.call("/api/auth/delete-account", { body: { passwor
 check("admin cannot self-delete via the user endpoint", (await admin.call("/api/auth/delete-account", { body: { password: ADMIN_PASSWORD } })).status === 403);
 if (!process.env.KEEP_E2E_USERS) {
   for (const cl of [A, B]) await cl.call("/api/auth/delete-account", { body: { password: PW } });
+  check("self-delete removes the user's uploads", (await sql`select count(*)::int n from uploads where user_id = ${idA}`)[0].n === 0);
+  check("uploaded content is gone from the content origin", (await fetch(contentUrl)).status === 404);
 }
 await sql`delete from rate_limits`;
 await sql.end();
