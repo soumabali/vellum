@@ -169,21 +169,50 @@ against the deck's icon pack). See `scripts/build-packs.mjs` for how the bundled
 
 ---
 
-## Wiring production later
+## Deploy (GitHub Actions → Cloudflare Workers + Neon)
 
-**Neon.** Create a database, then `DATABASE_URL=<pooled connection string>?sslmode=require npm run db:setup`
-and `wrangler secret put DATABASE_URL`. Optionally put Hyperdrive in front (uncomment the binding in
-`wrangler.jsonc`); the client prefers it automatically.
+Production is `https://vellum.<subdomain>.workers.dev` (workers.dev is enabled in `wrangler.jsonc`).
+Every push to `main`, or a manual **Actions → Deploy → Run workflow**, runs
+`.github/workflows/deploy.yml`:
 
-**R2.** `wrangler r2 bucket create vellum-media` (name matches `wrangler.jsonc`). No code change.
+1. `npm ci`, typecheck, and `vite build`
+2. If `DATABASE_URL` and the other production secrets are set: `npm run db:setup` (Drizzle migrations + pack/layout/motion registries) against Neon
+3. `wrangler deploy`, then `wrangler secret bulk` so the Worker runtime gets `DATABASE_URL` and `APP_ENCRYPTION_KEY`
 
-**Secrets.** `wrangler secret put APP_ENCRYPTION_KEY` (use the same key as wherever tokens were encrypted).
+If `DATABASE_URL` (or another required secret) is missing, the workflow still builds, then **skips migrate and deploy** with a clear message and leaves production unchanged. Hyperdrive is optional and not required; the Worker talks to Neon with the pooled connection string (`sslmode=require`) already stored as `DATABASE_URL`.
 
-**Deploy.** `npm run deploy` (`vite build && wrangler deploy`) to `vellum.<account>.workers.dev`. A custom
-domain can be added later in `wrangler.jsonc` routes.
+### GitHub Actions secrets
 
-**Google sign-in.** Create an OAuth client, store `GOOGLE_CLIENT_ID/SECRET` as secrets, implement
+Set these on the repo (`gh secret set <NAME> --repo soumabali/vellum` or **Settings → Secrets and variables → Actions**). Never commit them.
+
+| Secret | Purpose |
+|---|---|
+| `DATABASE_URL` | Neon **pooled** connection string with `sslmode=require` |
+| `APP_ENCRYPTION_KEY` | 32 random bytes, base64 (`npm run keygen`). Keep this stable; rotating it makes stored AI tokens unreadable. |
+| `CLOUDFLARE_API_TOKEN` | Token with Workers Scripts Edit, Workers R2 Storage Edit, and Account Settings Read |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account ID |
+
+Worker runtime secrets are synced from the GitHub secrets on each successful deploy. They are not read from the repo.
+
+### One-time Cloudflare setup
+
+- R2 bucket `vellum-media` (binding `BUCKET` in `wrangler.jsonc`): `wrangler r2 bucket create vellum-media`
+- Optional later: uncomment the Hyperdrive binding; the DB client uses it automatically when present
+- Optional later: a custom domain via `wrangler.jsonc` routes
+
+### Manual deploy
+
+```bash
+npm run db:setup          # needs DATABASE_URL in the environment or .dev.vars
+npm run deploy            # vite build && wrangler deploy
+npx wrangler secret put DATABASE_URL
+npx wrangler secret put APP_ENCRYPTION_KEY
+```
+
+The first account created on a fresh database becomes admin, and registration then closes (`REGISTRATION_OPEN` in `wrangler.jsonc`).
+
+### Google sign-in
+
+Create an OAuth client, store `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` as secrets, implement
 `/api/auth/google/start` + `/callback` in `src/worker/routes/auth.ts` (upsert `oauth_accounts`, link by verified
 email, `createSession`), and enable the button in `src/client/pages/Auth.tsx`.
-
-**Git remote.** This repo has no remote yet. Add one with `git remote add origin <url>` when ready.
