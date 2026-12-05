@@ -2,7 +2,10 @@ import { Hono } from "hono";
 import type { AppEnv } from "./env";
 import { createDb } from "./db";
 import { crawlerPolicy } from "./middleware/crawlers";
-import { requireUser, sameOrigin } from "./middleware/auth";
+import { readOnlyGuard, requireUser, sameOrigin } from "./middleware/auth";
+import { handlePublic, handleUnlock } from "./services/public";
+import { admin } from "./routes/admin";
+import { ingests, uploads } from "./routes/uploads";
 import { auth } from "./routes/auth";
 import { settings } from "./routes/settings";
 import { designSystems } from "./routes/designSystems";
@@ -23,22 +26,16 @@ app.use("*", crawlerPolicy);
 app.get("/robots.txt", (c) => c.text("User-agent: *\nDisallow: /\n"));
 app.get("/sitemap.xml", (c) => c.text("Not found", 404));
 
-// ---- public deck: a static HTML snapshot in R2 (no DB, no AI) ----
-app.get("/p/:slug", async (c) => {
-  const slug = c.req.param("slug");
-  if (!/^[a-z0-9-]{3,80}$/.test(slug)) return c.text("Not found", 404);
-  const obj = await c.env.BUCKET.get(`public/${slug}.html`);
-  if (!obj) return c.html("<!doctype html><meta name=robots content=noindex><title>Not found</title><p style='font:16px system-ui;padding:40px'>This presentation is not available.</p>", 404);
-  return new Response(obj.body, {
-    headers: {
-      "content-type": "text/html; charset=utf-8",
-      "cache-control": "public, max-age=60",
-      "referrer-policy": "no-referrer",
-      "x-content-type-options": "nosniff",
-      "content-security-policy": "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' https: data:; connect-src 'none'; base-uri 'none'; form-action 'none'",
-    },
-  });
+// ---- public decks: /p/{name}-{shortid} (status, password, redirects, share meta in services/public.ts) ----
+const pub = new Hono<AppEnv>();
+pub.use("*", async (c, next) => {
+  const { db, client } = createDb(c.env);
+  c.set("db", db);
+  try { await next(); } finally { c.executionCtx.waitUntil(client.end({ timeout: 5 }).catch(() => {})); }
 });
+pub.get("/:slug", handlePublic);
+pub.post("/:slug/unlock", handleUnlock);
+app.route("/p", pub);
 
 // ---- uploaded media (logos, slide images): unguessable keys, served inert ----
 app.get("/media/*", async (c) => {
@@ -59,6 +56,10 @@ api.use("*", async (c, next) => {
 });
 api.route("/auth", auth);
 api.use("*", requireUser);
+api.use("*", readOnlyGuard);
+api.route("/admin", admin);
+api.route("/uploads", uploads);
+api.route("/ingests", ingests);
 api.route("/settings", settings);
 api.route("/design-systems", designSystems);
 api.route("/presentations", presentations);
@@ -75,6 +76,7 @@ api.post("/media", async (c) => {
   await c.env.BUCKET.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
   return c.json({ url: `/${key}` });
 });
+api.get("/config", (c) => c.json({ contentOrigin: c.env.CONTENT_ORIGIN ?? null }));
 api.onError((err, c) => {
   console.error("API error:", err.message); // never log request bodies (may contain tokens)
   return c.json({ error: "Something went wrong on the server." }, 500);

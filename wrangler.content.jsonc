@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Second Worker: serves uploaded HTML decks from its own origin (see src/content/index.ts).
+  // Deployed by the same CI workflow: npx wrangler deploy -c wrangler.content.jsonc
+  "name": "vellum-content",
+  "workers_dev": true,
+  "main": "src/content/index.ts",
+  "compatibility_date": "2026-11-20",
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "vellum-media" }],
+  "vars": {
+    "APP_ORIGINS": "https://vellum.sudharmika.workers.dev"
+  }
+  // Secret: CONTENT_SIGNING_KEY (derived from APP_ENCRYPTION_KEY in CI; the master key is never given to this Worker).
+  // Local: npm run dev:content (writes .dev.vars.content, serves on http://127.0.0.1:8795).
+}

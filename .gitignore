@@ -8,3 +8,5 @@ dist/
 .DS_Store
 *.tsbuildinfo
 wrangler-secrets.json
+.dev.vars.content
+content-secrets.json

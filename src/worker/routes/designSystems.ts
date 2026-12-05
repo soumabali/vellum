@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, or } from "drizzle-orm";
 import type { AppEnv } from "../env";
 import { schema } from "../db";
 import { DESIGN_PRESETS, DesignTokensSchema, normalizeTokens } from "../../shared/tokens";
@@ -11,10 +11,12 @@ export const designSystems = new Hono<AppEnv>();
 
 const own = (userId: string, id: string) => and(eq(schema.designSystems.id, id), eq(schema.designSystems.userId, userId));
 const isUuid = (s: string) => /^[0-9a-f-]{36}$/i.test(s);
+/** Own systems plus admin-promoted global ones (read-only for everyone but the owner). */
+export const visibleTo = (userId: string) => or(eq(schema.designSystems.userId, userId), eq(schema.designSystems.visibility, "global"));
 
 designSystems.get("/", async (c) => {
-  const rows = await c.var.db.select().from(schema.designSystems).where(eq(schema.designSystems.userId, c.var.user.id)).orderBy(desc(schema.designSystems.updatedAt));
-  return c.json({ designSystems: rows });
+  const rows = await c.var.db.select().from(schema.designSystems).where(visibleTo(c.var.user.id)).orderBy(desc(schema.designSystems.updatedAt));
+  return c.json({ designSystems: rows.map((r) => ({ ...r, owned: r.userId === c.var.user.id })) });
 });
 
 designSystems.get("/presets", (c) => c.json({ presets: DESIGN_PRESETS.map((p, i) => ({ index: i, ...p })) }));
@@ -33,10 +35,10 @@ designSystems.post("/", async (c) => {
 designSystems.get("/:id", async (c) => {
   const id = c.req.param("id");
   if (!isUuid(id)) return c.json({ error: "Not found" }, 404);
-  const [row] = await c.var.db.select().from(schema.designSystems).where(own(c.var.user.id, id)).limit(1);
+  const [row] = await c.var.db.select().from(schema.designSystems).where(and(eq(schema.designSystems.id, id), visibleTo(c.var.user.id))).limit(1);
   if (!row) return c.json({ error: "Not found" }, 404);
-  const assets = await c.var.db.select().from(schema.designSystemAssets).where(and(eq(schema.designSystemAssets.designSystemId, id), eq(schema.designSystemAssets.userId, c.var.user.id)));
-  return c.json({ designSystem: { ...row, tokens: normalizeTokens(row.tokens) }, assets });
+  const assets = await c.var.db.select().from(schema.designSystemAssets).where(and(eq(schema.designSystemAssets.designSystemId, id), eq(schema.designSystemAssets.userId, row.userId)));
+  return c.json({ designSystem: { ...row, tokens: normalizeTokens(row.tokens), owned: row.userId === c.var.user.id }, assets });
 });
 
 const Update = z.object({ name: z.string().trim().min(1).max(80).optional(), description: z.string().max(300).optional(), tokens: z.unknown().optional() });

@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, isNotNull, lt } from "drizzle-orm";
 import type { AppEnv } from "../env";
 import { schema } from "../db";
 import { DocumentSchema, SCHEMA_VERSION, emptyDocument, migrateDocument } from "../../shared/document";
@@ -8,20 +8,49 @@ import { PatchError, buildValidSlide, formatIssues } from "../../shared/patch";
 import { normalizeTokens, DESIGN_PRESETS } from "../../shared/tokens";
 import { demoDocument } from "../../shared/demo";
 import { renderPresentation } from "../services/render";
-import { commitRevision, getOwned, moveToRevision, revisionBounds, slugify } from "../services/presentations";
+import { commitRevision, getOwned, makeSlug, moveToRevision, newShortId, revisionBounds, slugBase } from "../services/presentations";
+import { hashPassword } from "../lib/crypto";
+import { signedContentUrl } from "../lib/security";
+import { deleteUploadObjects, htmlToOutline } from "../services/uploads";
 import { AiNotConfigured, maybeSummarize, runChat } from "../ai/run";
 import { AiError } from "../ai/adapter";
 import { createDb } from "../db";
+import { visibleTo } from "./designSystems";
 
 export const presentations = new Hono<AppEnv>();
-const publicKey = (slug: string) => `public/${slug}.html`;
+/** Snapshots are keyed by deck id so renames never move objects. Older decks keep their stored publishedKey. */
+const snapshotKey = (id: string) => `public/${id}.html`;
+export const TRASH_DAYS = 30;
+
+/** Hard delete: rows cascade; R2 snapshot and uploaded content are removed. Archive copies stay. */
+export async function purgePresentation(env: AppEnv["Bindings"], db: AppEnv["Variables"]["db"], p: typeof schema.presentations.$inferSelect) {
+  if (p.publishedKey) await env.BUCKET.delete(p.publishedKey);
+  await db.delete(schema.presentations).where(eq(schema.presentations.id, p.id));
+  if (p.uploadId) {
+    const [u] = await db.select().from(schema.uploads).where(eq(schema.uploads.id, p.uploadId)).limit(1);
+    const stillUsed = await db.select({ id: schema.presentations.id }).from(schema.presentations).where(eq(schema.presentations.uploadId, p.uploadId)).limit(1);
+    const ingests = await db.select({ id: schema.designIngests.id }).from(schema.designIngests).where(eq(schema.designIngests.uploadId, p.uploadId)).limit(1);
+    if (u && !stillUsed.length && !ingests.length) await deleteUploadObjects(env, db, u);
+  }
+}
 
 presentations.get("/", async (c) => {
-  const rows = await c.var.db.select({
+  const { db, user } = c.var;
+  // Lazy purge: trashed more than 30 days ago means gone for good.
+  const expired = await db.select().from(schema.presentations).where(and(eq(schema.presentations.userId, user.id), lt(schema.presentations.deletedAt, new Date(Date.now() - TRASH_DAYS * 864e5))));
+  for (const p of expired) await purgePresentation(c.env, db, p);
+  const trash = c.req.query("trash") === "1";
+  const rows = await db.select({
     id: schema.presentations.id, title: schema.presentations.title, slug: schema.presentations.slug, status: schema.presentations.status,
     updatedAt: schema.presentations.updatedAt, designSystemId: schema.presentations.designSystemId, document: schema.presentations.document, designSnapshot: schema.presentations.designSnapshot,
-  }).from(schema.presentations).where(eq(schema.presentations.userId, c.var.user.id)).orderBy(desc(schema.presentations.updatedAt));
-  return c.json({ presentations: rows.map(({ document, designSnapshot, ...r }) => ({ ...r, slideCount: (document as { slides?: unknown[] }).slides?.length ?? 0, colors: normalizeTokens(designSnapshot).colors })) });
+    sourceKind: schema.presentations.sourceKind, deletedAt: schema.presentations.deletedAt,
+  }).from(schema.presentations).where(and(eq(schema.presentations.userId, user.id), trash ? isNotNull(schema.presentations.deletedAt) : isNull(schema.presentations.deletedAt)))
+    .orderBy(desc(trash ? schema.presentations.deletedAt : schema.presentations.updatedAt));
+  return c.json({ presentations: rows.map(({ document, designSnapshot, deletedAt, ...r }) => ({
+    ...r, status: deletedAt ? "deleted" : r.status, deletedAt,
+    purgeAt: deletedAt ? new Date(deletedAt.getTime() + TRASH_DAYS * 864e5) : null,
+    slideCount: (document as { slides?: unknown[] }).slides?.length ?? 0, colors: normalizeTokens(designSnapshot).colors,
+  })) });
 });
 
 const Create = z.object({ title: z.string().trim().min(1).max(200), designSystemId: z.string().uuid() });
@@ -29,11 +58,12 @@ presentations.post("/", async (c) => {
   const body = Create.safeParse(await c.req.json().catch(() => ({})));
   if (!body.success) return c.json({ error: "Pick a design system and enter a title." }, 400);
   const { db, user } = c.var;
-  const [ds] = await db.select().from(schema.designSystems).where(and(eq(schema.designSystems.id, body.data.designSystemId), eq(schema.designSystems.userId, user.id))).limit(1);
+  const [ds] = await db.select().from(schema.designSystems).where(and(eq(schema.designSystems.id, body.data.designSystemId), visibleTo(user.id))).limit(1);
   if (!ds) return c.json({ error: "Design system not found" }, 404);
   const tokens = normalizeTokens(ds.tokens); // snapshot: later edits to the system never change this deck
   const doc = emptyDocument(body.data.title);
-  const [p] = await db.insert(schema.presentations).values({ userId: user.id, designSystemId: ds.id, designSnapshot: tokens, title: doc.title, slug: slugify(doc.title), document: doc, revision: 0 }).returning();
+  const shortId = newShortId();
+  const [p] = await db.insert(schema.presentations).values({ userId: user.id, designSystemId: ds.id, designSnapshot: tokens, title: doc.title, slug: makeSlug(doc.title, shortId), shortId, document: doc, revision: 0 }).returning();
   await commitRevision(db, p, doc, tokens, "create", { label: `Created from "${ds.name}"` });
   return c.json({ presentation: { ...p, revision: 1 } });
 });
@@ -43,9 +73,9 @@ function upgraded(doc: unknown) {
   try { return migrateDocument(doc); } catch { return doc; }
 }
 
-async function full(c: { var: AppEnv["Variables"] }, id: string) {
+async function full(c: { var: AppEnv["Variables"]; env: AppEnv["Bindings"] }, id: string) {
   const { db, user } = c.var;
-  const p = await getOwned(db, user.id, id);
+  const p = await getOwned(db, user.id, id, { includeDeleted: true });
   if (!p) return null;
   const [messages, files, bounds] = await Promise.all([
     db.select({ id: schema.presentationMessages.id, seq: schema.presentationMessages.seq, role: schema.presentationMessages.role, content: schema.presentationMessages.content, meta: schema.presentationMessages.meta, createdAt: schema.presentationMessages.createdAt })
@@ -54,8 +84,13 @@ async function full(c: { var: AppEnv["Variables"] }, id: string) {
       .from(schema.presentationFiles).where(and(eq(schema.presentationFiles.presentationId, p.id), eq(schema.presentationFiles.userId, user.id))),
     revisionBounds(db, p.id),
   ]);
-  const { chatSummary, ...rest } = p;
-  return { presentation: { ...rest, document: upgraded(p.document), designSnapshot: normalizeTokens(p.designSnapshot), hasSummary: !!chatSummary }, messages: messages.filter((m) => m.role === "user" || m.role === "assistant"), files, revisions: { current: p.revision, ...bounds } };
+  const { chatSummary, passwordHash, ...rest } = p;
+  const contentUrl = p.sourceKind === "html" && p.uploadId ? await signedContentUrl(c.env, p.uploadId) : null;
+  const presentation = {
+    ...rest, status: p.deletedAt ? "deleted" : p.status, document: upgraded(p.document), designSnapshot: normalizeTokens(p.designSnapshot), hasSummary: !!chatSummary,
+    hasPassword: !!passwordHash, publicPath: `/p/${p.slug}`, slugName: p.shortId && p.slug.endsWith(`-${p.shortId}`) ? p.slug.slice(0, -p.shortId.length - 1) : p.slug, contentUrl,
+  };
+  return { presentation, messages: messages.filter((m) => m.role === "user" || m.role === "assistant"), files, revisions: { current: p.revision, ...bounds } };
 }
 
 presentations.get("/:id", async (c) => {
@@ -70,18 +105,33 @@ presentations.get("/:id/preview", async (c) => {
   return c.html(await renderPresentation(c.var.db, p.document, p.designSnapshot, "preview", start));
 });
 
-const Patch = z.object({ title: z.string().trim().min(1).max(200).optional(), slug: z.string().regex(/^[a-z0-9][a-z0-9-]{2,62}$/).optional() });
+// `slug` is the name part only; the short id is always appended: /p/{name}-{shortid}.
+const Patch = z.object({
+  title: z.string().trim().min(1).max(200).optional(),
+  slug: z.string().trim().min(1).max(80).optional(), // normalized with slugBase()
+  description: z.string().trim().max(300).optional(),
+});
 presentations.patch("/:id", async (c) => {
   const { db, user } = c.var;
   const p = await getOwned(db, user.id, c.req.param("id"));
   if (!p) return c.json({ error: "Not found" }, 404);
   const body = Patch.safeParse(await c.req.json().catch(() => ({})));
-  if (!body.success) return c.json({ error: "Slug: 3-63 lowercase letters, numbers and dashes." }, 400);
-  if (body.data.slug && body.data.slug !== p.slug) {
-    if (p.status === "public") return c.json({ error: "Unpublish before changing the link." }, 409);
-    const taken = await db.select({ id: schema.presentations.id }).from(schema.presentations).where(eq(schema.presentations.slug, body.data.slug)).limit(1);
-    if (taken.length) return c.json({ error: "That link is taken." }, 409);
-    await db.update(schema.presentations).set({ slug: body.data.slug }).where(eq(schema.presentations.id, p.id));
+  if (!body.success) return c.json({ error: "Link name: up to 48 lowercase letters, numbers and dashes." }, 400);
+  if (body.data.slug !== undefined) {
+    let shortId = p.shortId;
+    if (!shortId) shortId = newShortId();
+    const next = makeSlug(slugBase(body.data.slug), shortId);
+    if (next !== p.slug) {
+      const taken = await db.select({ id: schema.presentations.id }).from(schema.presentations).where(eq(schema.presentations.slug, next)).limit(1);
+      if (taken.length) return c.json({ error: "That link is taken." }, 409);
+      // The old link keeps working: 301 to the new one.
+      await db.delete(schema.slugRedirects).where(eq(schema.slugRedirects.slug, next));
+      await db.insert(schema.slugRedirects).values({ slug: p.slug, presentationId: p.id }).onConflictDoUpdate({ target: schema.slugRedirects.slug, set: { presentationId: p.id, createdAt: new Date() } });
+      await db.update(schema.presentations).set({ slug: next, shortId }).where(eq(schema.presentations.id, p.id));
+    }
+  }
+  if (body.data.description !== undefined && body.data.description !== p.description) {
+    await db.update(schema.presentations).set({ description: body.data.description }).where(eq(schema.presentations.id, p.id));
   }
   if (body.data.title && body.data.title !== p.title) {
     const doc = { ...migrateDocument(p.document), title: body.data.title };
@@ -90,14 +140,27 @@ presentations.patch("/:id", async (c) => {
   return c.json(await full(c, p.id));
 });
 
+/** Soft delete: moves to Trash for 30 days. The public link goes down immediately; restore brings it back as a draft. */
 presentations.delete("/:id", async (c) => {
   const { db, user } = c.var;
-  const p = await getOwned(db, user.id, c.req.param("id"));
+  const p = await getOwned(db, user.id, c.req.param("id"), { includeDeleted: true });
   if (!p) return c.json({ error: "Not found" }, 404);
-  // Explicit user action: take the public link down. Archived snapshots in R2 are kept (no cascade).
-  if (p.status === "public") await c.env.BUCKET.delete(publicKey(p.slug));
-  await db.delete(schema.presentations).where(and(eq(schema.presentations.id, p.id), eq(schema.presentations.userId, user.id)));
-  return c.json({ ok: true });
+  if (c.req.query("permanent") === "1") {
+    if (!p.deletedAt) return c.json({ error: "Move it to Trash first." }, 409);
+    await purgePresentation(c.env, db, p);
+    return c.json({ ok: true, purged: true });
+  }
+  if (p.publishedKey) await c.env.BUCKET.delete(p.publishedKey);
+  await db.update(schema.presentations).set({ deletedAt: new Date(), status: "draft", publishedKey: null }).where(eq(schema.presentations.id, p.id));
+  return c.json({ ok: true, purgeAt: new Date(Date.now() + TRASH_DAYS * 864e5) });
+});
+
+presentations.post("/:id/restore", async (c) => {
+  const { db, user } = c.var;
+  const p = await getOwned(db, user.id, c.req.param("id"), { includeDeleted: true });
+  if (!p || !p.deletedAt) return c.json({ error: "Not in Trash" }, 404);
+  await db.update(schema.presentations).set({ deletedAt: null, updatedAt: new Date() }).where(eq(schema.presentations.id, p.id));
+  return c.json(await full(c, p.id));
 });
 
 // ---- chat ----
@@ -121,6 +184,37 @@ presentations.post("/:id/chat", async (c) => {
       finally { await bg.client.end({ timeout: 5 }).catch(() => {}); }
     })());
     return c.json({ reply: r.reply, changed: r.changed, revision: r.revision, opCount: r.ops.length, usage: r.usage, focusIds: r.focusIds, estimatedTokens: r.estimatedTokens, repairs: r.repairs, retries: r.retries, fallbacks: r.fallbacks, ...(await full(c, p.id)) });
+  } catch (e) {
+    if (e instanceof AiNotConfigured) return c.json({ error: e.message, code: "ai_not_configured" }, 400);
+    if (e instanceof AiError) return c.json({ error: e.message, ...(await full(c, p.id)) }, e.status as 422);
+    throw e;
+  }
+});
+
+/**
+ * "Convert to Vellum format": the uploaded HTML's text (per section) becomes an attached file and the
+ * user's own AI provider rebuilds it as native slides. The original upload stays stored as-is.
+ */
+presentations.post("/:id/convert", async (c) => {
+  const { db, user } = c.var;
+  const p = await getOwned(db, user.id, c.req.param("id"));
+  if (!p) return c.json({ error: "Not found" }, 404);
+  if (p.sourceKind !== "html" || !p.uploadId) return c.json({ error: "Only uploaded HTML decks can be converted." }, 400);
+  const [u] = await db.select().from(schema.uploads).where(and(eq(schema.uploads.id, p.uploadId), eq(schema.uploads.userId, user.id))).limit(1);
+  const obj = u ? await c.env.BUCKET.get(u.originalKey) : null;
+  if (!u || !obj) return c.json({ error: "The original upload is missing." }, 404);
+  const outline = htmlToOutline(await obj.text());
+  if (!outline.trim()) return c.json({ error: "No text found in the uploaded HTML." }, 400);
+  const key = `files/${user.id}/${p.id}/${crypto.randomUUID()}`;
+  await c.env.BUCKET.put(key, outline, { httpMetadata: { contentType: "text/plain; charset=utf-8" } });
+  await db.insert(schema.presentationFiles).values({ userId: user.id, presentationId: p.id, name: `${u.name} (text).txt`, mime: "text/plain", size: outline.length, r2Key: key, extractedText: outline, charCount: outline.length });
+  try {
+    const r = await runChat(db, c.env, user, p, { text: "Convert the attached uploaded HTML deck into Vellum slides. Keep every slide's content and order, choose fitting layouts and visuals, and use the design system. Do not invent facts." });
+    if (!r.changed) return c.json({ error: "The model did not produce slides. Try again.", ...(await full(c, p.id)) }, 422);
+    // Native from now on; the original upload remains attached for reference.
+    // A shared HTML deck goes back to draft: the owner reviews the converted slides and publishes again.
+    await db.update(schema.presentations).set({ sourceKind: "vellum", status: "draft", publishedKey: null }).where(eq(schema.presentations.id, p.id));
+    return c.json({ reply: r.reply, ...(await full(c, p.id)) });
   } catch (e) {
     if (e instanceof AiNotConfigured) return c.json({ error: e.message, code: "ai_not_configured" }, 400);
     if (e instanceof AiError) return c.json({ error: e.message, ...(await full(c, p.id)) }, e.status as 422);
@@ -201,30 +295,64 @@ presentations.post("/:id/sample", async (c) => {
   return c.json(await full(c, p.id));
 });
 
-// ---- publish ----
-presentations.post("/:id/publish", async (c) => {
-  const { db, user } = c.var;
-  const p = await getOwned(db, user.id, c.req.param("id"));
-  if (!p) return c.json({ error: "Not found" }, 404);
+// ---- sharing status: draft | public | password (deleted = Trash, above) ----
+type Pres = typeof schema.presentations.$inferSelect;
+/** Vellum decks publish a static snapshot (visitors never touch the AI); uploaded HTML is served from the content origin. */
+async function snapshot(c: Context<AppEnv>, p: Pres): Promise<{ error: string } | { key: string | null }> {
+  if (p.sourceKind === "html") return { key: null };
   const doc = migrateDocument(p.document);
-  if (!doc.slides.length) return c.json({ error: "Add at least one slide before publishing." }, 400);
-  const html = await renderPresentation(db, doc, p.designSnapshot, "publish");
+  if (!doc.slides.length) return { error: "Add at least one slide before publishing." };
+  const html = await renderPresentation(c.var.db, doc, p.designSnapshot, "publish");
   const meta = { contentType: "text/html; charset=utf-8" };
-  const custom = { presentationId: p.id, revision: String(p.revision), userId: user.id };
-  // The public object is a static snapshot: visitors never touch the database or the AI provider.
-  await c.env.BUCKET.put(publicKey(p.slug), html, { httpMetadata: meta, customMetadata: custom });
-  const archiveKey = `archive/${user.id}/${p.id}/r${p.revision}.html`;
-  await c.env.BUCKET.put(archiveKey, html, { httpMetadata: meta, customMetadata: custom });
-  await db.update(schema.presentations).set({ status: "public", publishedKey: publicKey(p.slug), publishedRevision: p.revision, publishedAt: new Date() }).where(eq(schema.presentations.id, p.id));
+  const custom = { presentationId: p.id, revision: String(p.revision), userId: p.userId };
+  const key = snapshotKey(p.id);
+  await c.env.BUCKET.put(key, html, { httpMetadata: meta, customMetadata: custom });
+  if (p.publishedKey && p.publishedKey !== key) await c.env.BUCKET.delete(p.publishedKey); // legacy public/{slug}.html
+  await c.env.BUCKET.put(`archive/${p.userId}/${p.id}/r${p.revision}.html`, html, { httpMetadata: meta, customMetadata: custom });
+  return { key };
+}
+
+const Status = z.object({ status: z.enum(["draft", "public", "password"]), password: z.string().min(4, "Use at least 4 characters").max(200).optional() });
+async function setStatus(c: Context<AppEnv>, p: Pres, status: "draft" | "public" | "password", password?: string) {
+  const { db } = c.var;
+  if (status === "draft") {
+    if (p.publishedKey) await c.env.BUCKET.delete(p.publishedKey);
+    await db.update(schema.presentations).set({ status: "draft", publishedKey: null }).where(eq(schema.presentations.id, p.id));
+    return null;
+  }
+  if (status === "password" && !password && !p.passwordHash) return "Set a password for this deck.";
+  const snap = await snapshot(c, p);
+  if ("error" in snap) return snap.error;
+  const set: Partial<typeof schema.presentations.$inferInsert> = { status, publishedKey: snap.key, publishedRevision: p.revision, publishedAt: new Date() };
+  // A new password bumps the version, which invalidates every unlock cookie issued before.
+  if (status === "password" && password) Object.assign(set, { passwordHash: await hashPassword(password), passwordVersion: p.passwordVersion + 1 });
+  await db.update(schema.presentations).set(set).where(eq(schema.presentations.id, p.id));
+  return null;
+}
+
+presentations.post("/:id/status", async (c) => {
+  const p = await getOwned(c.var.db, c.var.user.id, c.req.param("id"));
+  if (!p) return c.json({ error: "Not found" }, 404);
+  const body = Status.safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: body.error.issues[0].message }, 400);
+  const err = await setStatus(c, p, body.data.status, body.data.password);
+  if (err) return c.json({ error: err }, 400);
+  return c.json({ url: `/p/${p.slug}`, ...(await full(c, p.id)) });
+});
+
+/** Re-publish the current revision (keeps password protection if set). */
+presentations.post("/:id/publish", async (c) => {
+  const p = await getOwned(c.var.db, c.var.user.id, c.req.param("id"));
+  if (!p) return c.json({ error: "Not found" }, 404);
+  const err = await setStatus(c, p, p.status === "password" ? "password" : "public");
+  if (err) return c.json({ error: err }, 400);
   return c.json({ url: `/p/${p.slug}`, ...(await full(c, p.id)) });
 });
 
 presentations.post("/:id/unpublish", async (c) => {
-  const { db, user } = c.var;
-  const p = await getOwned(db, user.id, c.req.param("id"));
+  const p = await getOwned(c.var.db, c.var.user.id, c.req.param("id"));
   if (!p) return c.json({ error: "Not found" }, 404);
-  await c.env.BUCKET.delete(publicKey(p.slug));
-  await db.update(schema.presentations).set({ status: "draft", publishedKey: null }).where(eq(schema.presentations.id, p.id));
+  await setStatus(c, p, "draft");
   return c.json(await full(c, p.id));
 });
 

@@ -19,7 +19,8 @@
     "keygen": "node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"",
     "deploy": "vite build && wrangler deploy",
     "test:unit": "tsx scripts/unit.mts",
-    "test:e2e": "node scripts/e2e.mjs"
+    "test:e2e": "node scripts/e2e.mjs && node scripts/e2e-accounts.mjs",
+    "dev:content": "node scripts/content-dev.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",

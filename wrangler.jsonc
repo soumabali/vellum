@@ -20,8 +20,10 @@
   // "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<hyperdrive-config-id>" }],
   "vars": {
     "APP_NAME": "Vellum",
-    // "true" re-opens self-service registration after the first (admin) user exists.
-    "REGISTRATION_OPEN": "false",
+    // Open email+password registration. "false" closes it again (kill switch; the first user is always allowed).
+    "REGISTRATION_OPEN": "true",
+    // Origin of the vellum-content Worker that serves uploaded HTML (sandboxed iframes). Locally .dev.vars overrides it.
+    "CONTENT_ORIGIN": "https://vellum-content.sudharmika.workers.dev",
     // "true" turns on the known-crawler user-agent block list (src/worker/middleware/crawlers.ts).
     "BLOCK_KNOWN_CRAWLERS": "false"
   }

@@ -1,12 +1,14 @@
-import { and, eq, gt, sql, desc } from "drizzle-orm";
+import { and, eq, gt, sql, desc, isNull } from "drizzle-orm";
 import type { Db } from "../db";
 import { schema } from "../db";
 import type { PresentationDocument } from "../../shared/document";
 import type { DesignTokens } from "../../shared/tokens";
 
-export async function getOwned(db: Db, userId: string, id: string) {
+/** Trashed decks are invisible to every route except restore / delete-forever (includeDeleted). */
+export async function getOwned(db: Db, userId: string, id: string, opts: { includeDeleted?: boolean } = {}) {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
-  const [p] = await db.select().from(schema.presentations).where(and(eq(schema.presentations.id, id), eq(schema.presentations.userId, userId))).limit(1);
+  const [p] = await db.select().from(schema.presentations)
+    .where(and(eq(schema.presentations.id, id), eq(schema.presentations.userId, userId), opts.includeDeleted ? undefined : isNull(schema.presentations.deletedAt))).limit(1);
   return p ?? null;
 }
 
@@ -49,8 +51,21 @@ export async function nextSeq(db: Db, presentationId: string) {
   return (row?.seq ?? 0) + 1;
 }
 
+/** Name part of a public URL: lowercase ascii words joined by dashes. */
+export function slugBase(s: string) {
+  return s.toLowerCase().normalize("NFKD").replace(/[^\w\s-]/g, "").trim().replace(/[\s_]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 48).replace(/-$/, "") || "deck";
+}
+
+const ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789"; // no 0/o/1/l
+/** Random, unguessable, never changes: the stable half of /p/{slug}-{shortid}. */
+export function newShortId(len = 10) {
+  const bytes = crypto.getRandomValues(new Uint8Array(len));
+  return [...bytes].map((b) => ALPHABET[b % 32]).join("");
+}
+
+export const makeSlug = (name: string, shortId: string) => `${slugBase(name)}-${shortId}`;
+
+/** @deprecated kept for older call sites: a slug with a fresh short id. */
 export function slugify(s: string) {
-  const base = s.toLowerCase().normalize("NFKD").replace(/[^\w\s-]/g, "").trim().replace(/[\s_]+/g, "-").replace(/-+/g, "-").slice(0, 48) || "deck";
-  const rand = crypto.getRandomValues(new Uint8Array(4));
-  return `${base}-${[...rand].map((b) => b.toString(36).padStart(2, "0")).join("").slice(0, 6)}`;
+  return makeSlug(s, newShortId());
 }

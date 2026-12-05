@@ -11,5 +11,5 @@
     "composite": true,
     "types": ["@cloudflare/workers-types"]
   },
-  "include": ["src/worker", "src/shared"]
+  "include": ["src/worker", "src/shared", "src/content"]
 }
