@@ -1,0 +1,9 @@
+/* Runtime mirror of tokens.json (Intelligent Minimalism v2.0 kit). Keep in sync; scripts/unit.mts checks it. */
+:root { --brand-black:#09090B; --brand-gold:#F5C518; --font-body:Geist,system-ui,sans-serif; --font-display:"Space Grotesk",system-ui,sans-serif; --font-code:"JetBrains Mono",monospace; }
+ :root, [data-theme="dark"] { color-scheme:dark; --bg:#141416;--surface:#1C1C1F;--elevated:#242427;--border:#303034;--control:#71717A;--text:#EDEDEF;--muted:#A1A1AA;--accent:#F5C518;--primary:#F5C518;--onprimary:#09090B;--focus:#F5C518;--success:#4ADE80;--danger:#F87171;--warning:#FBBF24;--info:#93C5FD; }
+[data-theme="light"] { color-scheme:light; --bg:#F5F5F6;--surface:#FFFFFF;--elevated:#EBEBED;--border:#DDDEE2;--control:#71717A;--text:#18181B;--muted:#52525B;--accent:#896300;--primary:#F5C518;--onprimary:#09090B;--focus:#896300;--success:#166534;--danger:#B91C1C;--warning:#92400E;--info:#1D4ED8; }
+/* Scales from DESIGN.md (4px grid, radius 6/8/12, motion). Not colours. */
+:root{--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:20px;--s6:24px;--s8:32px;--s10:40px;--s12:48px;--s16:64px;
+--r-sm:6px;--r-md:8px;--r-lg:12px;--shadow-overlay:0 12px 32px #0003;
+--t-hover:120ms;--t-menu:180ms;--t-modal:200ms;--t-side:220ms;--t-panel:250ms;--ease:cubic-bezier(.2,.8,.2,1);
+--header-h:56px;--side-w:240px;--side-w-collapsed:56px;--chat-max:760px}

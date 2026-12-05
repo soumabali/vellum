@@ -1,11 +1,23 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex, nofollow" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <meta name="theme-color" content="#141416" />
     <title>Vellum</title>
+    <script>
+      /* Apply the saved theme before first paint (no flash). Mirrors src/client/theme/theme.ts. */
+      (function () {
+        var pref = "system";
+        try { pref = localStorage.getItem("vellum-theme") || "system"; } catch (e) {}
+        if (pref !== "dark" && pref !== "light") pref = "system";
+        var dark = pref === "dark" || (pref === "system" && (!window.matchMedia || window.matchMedia("(prefers-color-scheme: dark)").matches));
+        document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+        document.documentElement.setAttribute("data-theme-pref", pref);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
