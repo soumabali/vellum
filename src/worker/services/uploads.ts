@@ -118,3 +118,24 @@ export function htmlToOutline(html: string, max = 60_000): string {
   const parts = (sections.length > 1 ? sections.slice(1) : [body]).map(text).filter(Boolean);
   return parts.map((p, i) => `--- Slide ${i + 1} ---\n${p}`).join("\n\n").slice(0, max);
 }
+
+/** Copies an uploaded deck (original, served copy and every asset in R2) under a new upload id. The ingest/design-system history is not copied. */
+export async function duplicateUpload(env: Env, db: Db, userId: string, u: typeof schema.uploads.$inferSelect) {
+  const id = crypto.randomUUID();
+  const prefix = contentPrefix(id);
+  const meta = { userId, uploadId: id };
+  const copy = async (from: string, to: string, fallbackType: string) => {
+    const o = await env.BUCKET.get(from);
+    if (!o) throw new UploadError("Part of the uploaded deck is missing, so it can't be duplicated.");
+    await env.BUCKET.put(to, await o.arrayBuffer(), { httpMetadata: { contentType: o.httpMetadata?.contentType ?? fallbackType }, customMetadata: meta });
+  };
+  const originalKey = `uploads/${userId}/${id}/original.html`;
+  await copy(u.originalKey, originalKey, "text/html; charset=utf-8");
+  await copy(u.servedKey, prefix + "index.html", "text/html; charset=utf-8");
+  const queue = [...u.assets];
+  await Promise.all(Array.from({ length: Math.min(6, queue.length) }, async () => {
+    for (let a = queue.shift(); a; a = queue.shift()) await copy(contentPrefix(u.id) + a.path, prefix + a.path, a.mime);
+  }));
+  const [row] = await db.insert(schema.uploads).values({ id, userId, name: u.name, size: u.size, originalKey, servedKey: prefix + "index.html", assets: u.assets, extracted: u.extracted }).returning();
+  return row;
+}

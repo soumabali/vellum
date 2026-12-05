@@ -70,13 +70,12 @@ export function shareMeta(p: Pres, url: string, locked: boolean) {
 }
 
 const baseHeaders = (cache: string) => ({ "content-type": "text/html; charset=utf-8", "cache-control": cache, "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "x-robots-tag": NOINDEX });
-/** Server-rendered public pages (unlock, not available) use the Vellum v2 tokens; light/dark follow the visitor's OS (no JS).
+/** Server-rendered public pages (unlock, not available) use the Vellum v2 tokens; always dark (Wayan's call: the public brand doesn't follow the OS), no JS.
  *  Values mirror src/client/theme/tokens.json. Generated decks are never styled by this. */
 const PUBLIC_PAGE_CSS = `@font-face{font-family:Geist;src:url(/fonts/app/geist-400-normal.woff2) format("woff2");font-weight:400;font-display:swap}
 @font-face{font-family:Geist;src:url(/fonts/app/geist-600-normal.woff2) format("woff2");font-weight:600;font-display:swap}
 @font-face{font-family:"Space Grotesk";src:url(/fonts/space-grotesk-600-normal.woff2) format("woff2");font-weight:600;font-display:swap}
-:root{color-scheme:dark;--bg:#141416;--surface:#1C1C1F;--border:#303034;--control:#71717A;--text:#EDEDEF;--muted:#A1A1AA;--primary:#F5C518;--onprimary:#09090B;--focus:#F5C518;--danger:#F87171;--edge:transparent}
-@media (prefers-color-scheme:light){:root{color-scheme:light;--bg:#F5F5F6;--surface:#FFFFFF;--border:#DDDEE2;--control:#71717A;--text:#18181B;--muted:#52525B;--focus:#896300;--danger:#B91C1C;--edge:#896300}}
+:root{color-scheme:dark;--bg:#141416;--surface:#1C1C1F;--border:#303034;--control:#71717A;--text:#EDEDEF;--muted:#A1A1AA;--primary:#F5C518;--onprimary:#09090B;--focus:#F5C518;--danger:#F87171}
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;background:var(--bg);color:var(--text);font:400 16px/1.5 Geist,system-ui,-apple-system,"Segoe UI",sans-serif}
 main{width:min(400px,100%);padding:32px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
 .top{display:flex;align-items:center;justify-content:space-between;margin-bottom:24px}
@@ -87,7 +86,7 @@ label{display:block;font-size:13px;font-weight:600;margin-bottom:6px}
 input{width:100%;min-height:44px;padding:11px 12px;border-radius:8px;border:1px solid var(--control);background:var(--surface);color:inherit;font:inherit;font-size:14px}
 input:focus-visible{outline:2px solid var(--focus);outline-offset:0;border-color:var(--focus)}
 input[aria-invalid=true]{border-color:var(--danger)}
-button{margin-top:16px;width:100%;min-height:44px;border:1px solid var(--edge);border-radius:8px;background:var(--primary);color:var(--onprimary);font-family:inherit;font-size:14px;line-height:20px;font-weight:600;cursor:pointer}
+button{margin-top:16px;width:100%;min-height:44px;border:0;border-radius:8px;background:var(--primary);color:var(--onprimary);font-family:inherit;font-size:14px;line-height:20px;font-weight:600;cursor:pointer}
 button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .err{margin:0 0 16px;padding:10px 12px;border-radius:8px;border:1px solid var(--danger);color:var(--text);font-size:14px}
 footer{font-size:12px;color:var(--muted)}

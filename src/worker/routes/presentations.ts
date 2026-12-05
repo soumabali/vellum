@@ -10,8 +10,9 @@ import { demoDocument } from "../../shared/demo";
 import { renderPresentation } from "../services/render";
 import { commitRevision, getOwned, makeSlug, moveToRevision, newShortId, revisionBounds, slugBase } from "../services/presentations";
 import { hashPassword } from "../lib/crypto";
-import { signedContentUrl } from "../lib/security";
-import { deleteUploadObjects, htmlToOutline } from "../services/uploads";
+import { rateLimit, signedContentUrl } from "../lib/security";
+import { deleteUploadObjects, duplicateUpload, htmlToOutline, UploadError } from "../services/uploads";
+import { ExportError, PRINT_CSP, exportUploadedHtml, inlineDeckHtml, withPrintScript } from "../services/export";
 import { AiNotConfigured, maybeSummarize, runChat } from "../ai/run";
 import { AiError } from "../ai/adapter";
 import { createDb } from "../db";
@@ -103,6 +104,74 @@ presentations.get("/:id/preview", async (c) => {
   if (!p) return c.text("Not found", 404);
   const start = Number(c.req.query("start") ?? 0) || 0;
   return c.html(await renderPresentation(c.var.db, p.document, p.designSnapshot, "preview", start));
+});
+
+/** Duplicate: a new draft with "(copy)" in the title, a fresh link and no password. Revisions restart from the current content; chat history is not copied. */
+presentations.post("/:id/duplicate", async (c) => {
+  const { db, user } = c.var;
+  const p = await getOwned(db, user.id, c.req.param("id"));
+  if (!p) return c.json({ error: "Not found" }, 404);
+  const rl = await rateLimit(db, `dup:${user.id}`, 30, 3600);
+  if (!rl.ok) return c.json({ error: "You're duplicating too quickly. Try again in a few minutes.", code: "rate_limited" }, 429);
+  const title = `${p.title.replace(/\s*\(copy\)$/, "").slice(0, 192)} (copy)`;
+  const doc = { ...migrateDocument(p.document), title };
+  const tokens = normalizeTokens(p.designSnapshot);
+  let uploadId: string | null = null;
+  if (p.sourceKind === "html") {
+    const [u] = p.uploadId ? await db.select().from(schema.uploads).where(and(eq(schema.uploads.id, p.uploadId), eq(schema.uploads.userId, user.id))).limit(1) : [];
+    if (!u) return c.json({ error: "The original upload is missing, so this deck can't be duplicated." }, 404);
+    try { uploadId = (await duplicateUpload(c.env, db, user.id, u)).id; }
+    catch (e) { if (e instanceof UploadError) return c.json({ error: e.message }, 409); throw e; }
+  }
+  const shortId = newShortId();
+  const [copy] = await db.insert(schema.presentations).values({
+    userId: user.id, designSystemId: p.designSystemId, designSnapshot: tokens, title, slug: makeSlug(title, shortId), shortId, description: p.description,
+    document: doc, revision: 0, sourceKind: p.sourceKind, uploadId, status: "draft", passwordHash: null, passwordVersion: 0,
+  }).returning();
+  await commitRevision(db, copy, doc, tokens, "create", { label: `Duplicated from "${p.title}"` });
+  return c.json(await full(c, copy.id));
+});
+
+// ---- export (owner only; no AI tokens or account data are ever part of an export) ----
+const fileName = (title: string) => `${slugBase(title)}.html`;
+async function exportBase(c: Context<AppEnv>) {
+  const { db, user } = c.var;
+  if (c.var.impersonator) throw new ExportError("Export isn't available while viewing as another user.", 403);
+  const p = await getOwned(db, user.id, c.req.param("id") ?? "");
+  if (!p) throw new ExportError("Not found", 404);
+  return p;
+}
+async function selfContainedHtml(c: Context<AppEnv>, p: Pres) {
+  if (p.sourceKind === "html") {
+    const [u] = p.uploadId ? await c.var.db.select().from(schema.uploads).where(and(eq(schema.uploads.id, p.uploadId), eq(schema.uploads.userId, p.userId))).limit(1) : [];
+    if (!u) throw new ExportError("The original upload is missing.", 404);
+    return exportUploadedHtml(c.env, u);
+  }
+  const doc = migrateDocument(p.document);
+  if (!doc.slides.length) throw new ExportError("Add at least one slide before exporting.");
+  return inlineDeckHtml(c.env, await renderPresentation(c.var.db, doc, p.designSnapshot, "publish"), new URL(c.req.url).origin);
+}
+const exportErr = (c: Context<AppEnv>, e: unknown) => {
+  if (e instanceof ExportError) return c.json({ error: e.message }, e.status as 400);
+  throw e;
+};
+presentations.get("/:id/export/html", async (c) => {
+  try {
+    const p = await exportBase(c);
+    const html = await selfContainedHtml(c, p);
+    return new Response(html, { headers: {
+      "content-type": "text/html; charset=utf-8", "content-disposition": `attachment; filename="${fileName(p.title)}"`, "cache-control": "private, no-store", "x-content-type-options": "nosniff",
+    } });
+  } catch (e) { return exportErr(c, e); }
+});
+/** "Export PDF" opens this print view: the deck's print stylesheet prints one 16:9 slide per page and the browser's print dialog opens. */
+presentations.get("/:id/export/pdf", async (c) => {
+  try {
+    const p = await exportBase(c);
+    if (p.sourceKind === "html") throw new ExportError("PDF export is for Vellum slides. For an uploaded HTML deck, open Present and print from the browser, or convert it first.");
+    const html = withPrintScript(await selfContainedHtml(c, p));
+    return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store", "content-security-policy": PRINT_CSP, "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" } });
+  } catch (e) { return exportErr(c, e); }
 });
 
 // `slug` is the name part only; the short id is always appended: /p/{name}-{shortid}.
