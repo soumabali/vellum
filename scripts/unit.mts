@@ -16,6 +16,7 @@ import { shareMeta } from "../src/worker/services/public";
 import { contentCsp } from "../src/content/index";
 import { htmlToOutline } from "../src/worker/services/uploads";
 import { renderDeck } from "../src/shared/render/index";
+import { resolveTheme, readPref } from "../src/client/theme/theme";
 
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${extra ? "  " + extra : ""}`); if (!ok) failed++; };
@@ -252,4 +253,37 @@ check("pyramid numbers don't reuse the page-number class", /class="pyn"/.test(py
 const bands = [...pyrHtml.matchAll(/class="lb" style="height:([\d.]+)px"/g)].map((m) => Number(m[1]));
 const triH = Number(pyrHtml.match(/class="tri" style="width:[\d.]+px;height:([\d.]+)px"/)?.[1]);
 check("pyramid label rows add up to the triangle height", bands.length === 3 && Math.abs(bands.reduce((a, b) => a + b, 0) - triH) < 1);
+
+// ---- PT-7 design tokens / theme ----
+const tokJson = JSON.parse(fs.readFileSync("src/client/theme/tokens.json", "utf8"));
+const kitJson = fs.existsSync("/workspace/vellum-notes/design-kit/Vellum-Kit/tokens/tokens.json") ? JSON.parse(fs.readFileSync("/workspace/vellum-notes/design-kit/Vellum-Kit/tokens/tokens.json", "utf8")) : tokJson;
+const tokCss = fs.readFileSync("src/client/theme/tokens.css", "utf8");
+const cssBlock = (sel: RegExp) => Object.fromEntries([...(tokCss.match(sel)?.[1] ?? "").matchAll(/--([a-z-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim().toUpperCase()]));
+const cssDark = cssBlock(/:root, \[data-theme="dark"\] \{([^}]+)\}/), cssLight = cssBlock(/\[data-theme="light"\] \{([^}]+)\}/);
+const mism: string[] = [];
+for (const [mode, css] of [["dark", cssDark], ["light", cssLight]] as const) for (const [k, v] of Object.entries(tokJson[mode] as Record<string, string>)) if (css[k] !== v.toUpperCase()) mism.push(`${mode}.${k}`);
+check("tokens.css mirrors tokens.json for dark + light", mism.length === 0 && Object.keys(cssDark).length >= 15, mism.join(","));
+check("app tokens.json is the kit's tokens.json", JSON.stringify(tokJson) === JSON.stringify(kitJson));
+const appCss = fs.readFileSync("src/client/styles.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+const strayHex = [...appCss.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0].toUpperCase()).filter((h) => !["#09090B", "#EDEDEF", "#A1A1AA", "#F5C518", "#000", "#FFF", "#111", "#8884", "#0003"].includes(h));
+check("styles.css uses semantic tokens (no stray brand hex; old champagne #F2C14E gone)", strayHex.length === 0 && !/f2c14e|fraunces,georgia/i.test(appCss), strayHex.join(","));
+const lum = (hex: string) => { const n = hex.replace("#", ""); const [r, g, b] = [0, 2, 4].map((i) => { const c = parseInt(n.slice(i, i + 2), 16) / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+const low: string[] = [];
+for (const mode of ["dark", "light"] as const) {
+  const t = tokJson[mode];
+  for (const bgk of ["bg", "surface", "elevated"]) {
+    for (const fg of ["text", "muted", "accent", "success", "danger", "warning", "info"]) if (ratio(t[fg], t[bgk]) < 4.5) low.push(`${mode} ${fg}/${bgk} ${ratio(t[fg], t[bgk]).toFixed(2)}`);
+    for (const ui of ["control", "focus"]) if (ratio(t[ui], t[bgk]) < 3) low.push(`${mode} ${ui}/${bgk} ${ratio(t[ui], t[bgk]).toFixed(2)}`);
+  }
+  if (ratio(t.onprimary, t.primary) < 4.5) low.push(`${mode} onprimary/primary`);
+}
+check("WCAG AA token pairs: text/muted/accent/status ≥4.5:1, control/focus ≥3:1 on bg/surface/elevated", low.length === 0, low.join(" | "));
+check("light primary button gets an accent edge (gold on white is < 3:1)", ratio(tokJson.light.primary, tokJson.light.surface) < 3 && /\[data-theme="light"\]\{[^}]*--primary-edge:var\(--accent\)/.test(appCss));
+check("theme: System follows the OS, explicit choices don't", resolveTheme("system", true) === "dark" && resolveTheme("system", false) === "light" && resolveTheme("light", true) === "light" && resolveTheme("dark", false) === "dark");
+check("theme: bad or blocked storage falls back to System", readPref({ getItem: () => "neon" }) === "system" && readPref({ getItem: () => { throw new Error("blocked"); } }) === "system" && readPref(null) === "system" && readPref({ getItem: () => "light" }) === "light");
+const indexHtml = fs.readFileSync("index.html", "utf8");
+check("theme applied before first paint (inline script in <head>, before the app bundle)", indexHtml.indexOf("vellum-theme") > 0 && indexHtml.indexOf("vellum-theme") < indexHtml.indexOf("/src/client/main.tsx") && indexHtml.indexOf("vellum-theme") < indexHtml.indexOf("</head>"));
+const themeDeckHtml = renderDeck(migrateDocument({ ...emptyDocument("t"), slides: [{ id: "s1", layout: "title", title: "Hi" }] } as any), normalizeTokens(DESIGN_PRESETS[0].tokens), { icons: {}, animations: {} } as any, { mode: "publish" } as any);
+check("generated decks use their own design-system tokens, never the app theme", !/data-theme|--onprimary|vellum-theme|Geist|#141416|#1C1C1F/i.test(themeDeckHtml) && /--surface:#1b1916/.test(themeDeckHtml));
 process.exit(failed ? 1 : 0);

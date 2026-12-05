@@ -323,3 +323,13 @@ The first account created on a fresh database becomes admin, and registration th
 Create an OAuth client, store `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` as secrets, implement
 `/api/auth/google/start` + `/callback` in `src/worker/routes/auth.ts` (upsert `oauth_accounts`, link by verified
 email, `createSession`), and enable the button in `src/client/pages/Auth.tsx`.
+
+## App UI: Intelligent Minimalism v2.0
+
+The studio UI follows Wayan's Intelligent Minimalism v2.0 kit (Obsidian Black, Titanium Graphite, Signal Gold).
+
+- Tokens: `src/client/theme/tokens.json` (canonical, copied from the kit) and `src/client/theme/tokens.css` (runtime mirror). `npm run test:unit` fails if they drift, if `styles.css` uses stray hex colours, or if a token pair drops below WCAG AA.
+- Theme: Dark / Light / System, stored per device in `localStorage["vellum-theme"]` and applied by an inline script in `index.html` before first paint. Chat text size, sidebar state and studio layout are also device-local (`vellum-pref:*`). Nothing is stored on the server.
+- Generated decks never use app tokens: previews run in sandboxed iframes (uploaded HTML on the content origin) with their own design-system CSS.
+- Shared primitives live in `src/client/ui/` (Icon, Logo/Mark, Dialog, StatusPill, ThemeControl, toast). Icons come from Lucide via `node scripts/gen-ui-icons.mjs`.
+- Browser checks (local only, needs Chrome): `node scripts/ui-check.mjs <email> <password> <deckId>` covers theme persistence / no flash / OS changes, overflow at 360–1920 px and 200% zoom, single-panel mobile studio, keyboard divider, Shift+Enter, draft persistence, dialog Escape + focus return, accessible names, focus ring and reduced motion.

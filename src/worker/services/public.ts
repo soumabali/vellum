@@ -70,10 +70,33 @@ export function shareMeta(p: Pres, url: string, locked: boolean) {
 }
 
 const baseHeaders = (cache: string) => ({ "content-type": "text/html; charset=utf-8", "cache-control": cache, "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "x-robots-tag": NOINDEX });
+/** Server-rendered public pages (unlock, not available) use the Vellum v2 tokens; light/dark follow the visitor's OS (no JS).
+ *  Values mirror src/client/theme/tokens.json. Generated decks are never styled by this. */
+const PUBLIC_PAGE_CSS = `@font-face{font-family:Geist;src:url(/fonts/app/geist-400-normal.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Geist;src:url(/fonts/app/geist-600-normal.woff2) format("woff2");font-weight:600;font-display:swap}
+@font-face{font-family:"Space Grotesk";src:url(/fonts/space-grotesk-600-normal.woff2) format("woff2");font-weight:600;font-display:swap}
+:root{color-scheme:dark;--bg:#141416;--surface:#1C1C1F;--border:#303034;--control:#71717A;--text:#EDEDEF;--muted:#A1A1AA;--primary:#F5C518;--onprimary:#09090B;--focus:#F5C518;--danger:#F87171;--edge:transparent}
+@media (prefers-color-scheme:light){:root{color-scheme:light;--bg:#F5F5F6;--surface:#FFFFFF;--border:#DDDEE2;--control:#71717A;--text:#18181B;--muted:#52525B;--focus:#896300;--danger:#B91C1C;--edge:#896300}}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;background:var(--bg);color:var(--text);font:400 16px/1.5 Geist,system-ui,-apple-system,"Segoe UI",sans-serif}
+main{width:min(400px,100%);padding:32px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
+.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:24px}
+.lock{display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:18px;font-weight:600;color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:2px 10px}
+h1{font:600 24px/32px "Space Grotesk",Geist,system-ui,sans-serif;letter-spacing:-.01em;margin:16px 0 8px;overflow-wrap:anywhere}.top+h1{margin-top:0}
+p{margin:0 0 24px;color:var(--muted);font-size:14px;line-height:22px}
+label{display:block;font-size:13px;font-weight:600;margin-bottom:6px}
+input{width:100%;min-height:44px;padding:11px 12px;border-radius:8px;border:1px solid var(--control);background:var(--surface);color:inherit;font:inherit;font-size:14px}
+input:focus-visible{outline:2px solid var(--focus);outline-offset:0;border-color:var(--focus)}
+input[aria-invalid=true]{border-color:var(--danger)}
+button{margin-top:16px;width:100%;min-height:44px;border:1px solid var(--edge);border-radius:8px;background:var(--primary);color:var(--onprimary);font-family:inherit;font-size:14px;line-height:20px;font-weight:600;cursor:pointer}
+button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.err{margin:0 0 16px;padding:10px 12px;border-radius:8px;border:1px solid var(--danger);color:var(--text);font-size:14px}
+footer{font-size:12px;color:var(--muted)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}`;
+const MARK_SVG = `<svg width="28" height="28" viewBox="0 0 64 64" role="img" aria-label="Vellum"><path d="M4 9H18L32 43H21Z" fill="#F5C518"/><path d="M60 9H46L27 43L33 55Z" fill="#F5C518"/><path d="M43 9H34L27 25L32 37Z" fill="#C99408"/></svg>`;
 const DECK_CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' https: data:; connect-src 'none'; base-uri 'none'; form-action 'none'";
 
 export function notFound() {
-  return new Response("<!doctype html><meta name=robots content=noindex><title>Not found</title><p style='font:16px system-ui;padding:40px'>This presentation is not available.</p>", { status: 404, headers: baseHeaders("no-store") });
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name=robots content=noindex><title>Not available · Vellum</title><style>${PUBLIC_PAGE_CSS}</style><body><main>${MARK_SVG}<h1>This presentation is not available</h1><p>The link may be wrong, or the owner stopped sharing it.</p></main></body></html>`, { status: 404, headers: { ...baseHeaders("no-store"), "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'" } });
 }
 
 // ---- password unlock cookie: exp.HMAC(id|password_version|exp) ----
@@ -96,23 +119,15 @@ function unlockPage(p: Pres, url: string, opts: { error?: string; status?: numbe
 ${m.tags}
 <title>${escHtml(m.title)} · Protected</title>
 <style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f0e0c;color:#f4efe6;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{width:min(420px,92vw);padding:40px 36px;border:1px solid #2c2924;border-radius:18px;background:#1b1916}
-.lock{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:#2a261f;color:#f2c14e;margin-bottom:18px}
-h1{font-size:22px;line-height:1.25;margin:0 0 6px}p{margin:0 0 22px;color:#a49c8e;font-size:14px}
-label{display:block;font-size:13px;color:#a49c8e;margin-bottom:6px}
-input{width:100%;padding:12px 14px;border-radius:10px;border:1px solid #3a362f;background:#0f0e0c;color:inherit;font:inherit}
-input:focus{outline:2px solid #f2c14e;outline-offset:1px}
-button{margin-top:14px;width:100%;padding:12px;border:0;border-radius:10px;background:#f2c14e;color:#17130a;font:600 15px system-ui;cursor:pointer}
-.err{margin:0 0 14px;padding:10px 12px;border-radius:10px;background:#3a1d17;color:#ffb4a2;font-size:14px}
+${PUBLIC_PAGE_CSS}
 </style></head><body><main>
-<div class="lock" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
-<h1>${escHtml(m.title)}</h1><p>This presentation is protected. Enter the password to view it.</p>
-${opts.error ? `<div class="err" role="alert">${escHtml(opts.error)}</div>` : ""}
+<div class="top">${MARK_SVG}<span class="lock"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Protected</span></div>
+<h1>${escHtml(m.title)}</h1><p>Enter the password you were given to view this presentation.</p>
+${opts.error ? `<div class="err" id="err" role="alert">${escHtml(opts.error)}</div>` : ""}
 <form method="post" action="${escHtml(new URL(url).pathname)}/unlock">
-<label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="current-password" required autofocus maxlength="200">
-<button type="submit">View presentation</button></form></main></body></html>`;
-  return new Response(html, { status: opts.status ?? 401, headers: { ...baseHeaders("no-store"), "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" } });
+<label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="current-password" required autofocus maxlength="200"${opts.error ? ' aria-invalid="true" aria-describedby="err"' : ""}>
+<button type="submit">View presentation</button></form></main><footer>Shared with Vellum</footer></body></html>`;
+  return new Response(html, { status: opts.status ?? 401, headers: { ...baseHeaders("no-store"), "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" } });
 }
 
 /** Injects share meta into a stored Vellum snapshot. */
