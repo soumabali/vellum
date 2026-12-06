@@ -74,20 +74,23 @@ export async function getClient(db: Db, clientId: string | undefined | null): Pr
   const url = inlinableRemoteUrl(clientId);
   if (!url || url.pathname === "/") return row ?? null;
   try {
-    const res = await fetch(url.toString(), { redirect: "manual", signal: AbortSignal.timeout(5000), headers: { accept: "application/json" } });
-    if (!res.ok) return row ?? null;
+    const res = await fetch(url.toString(), { redirect: "manual", signal: AbortSignal.timeout(5000), headers: { accept: "application/json", "user-agent": "Vellum-MCP/1.0 (OAuth client metadata fetch)" } });
+    if (!res.ok) { console.warn("CIMD fetch failed:", url.hostname, res.status); return row ?? null; }
     const text = await res.text();
     if (text.length > 16_384) return row ?? null;
     const doc = JSON.parse(text) as Record<string, unknown>;
     const uris = Array.isArray(doc.redirect_uris) ? doc.redirect_uris.filter(validRedirectUri).slice(0, 20) : [];
     if (doc.client_id !== clientId || !uris.length) return row ?? null;
-    if (doc.token_endpoint_auth_method && doc.token_endpoint_auth_method !== "none") return row ?? null;
+    // We only support public clients (PKCE, no client authentication). ChatGPT's document prefers private_key_jwt but
+    // lists "none" in token_endpoint_auth_methods_supported, so accept a document that allows "none" either way.
+    const methods = Array.isArray(doc.token_endpoint_auth_methods_supported) ? doc.token_endpoint_auth_methods_supported : [];
+    if (doc.token_endpoint_auth_method && doc.token_endpoint_auth_method !== "none" && !methods.includes("none")) return row ?? null;
     const name = typeof doc.client_name === "string" ? doc.client_name.slice(0, 80) : url.hostname;
     const meta = { client_uri: typeof doc.client_uri === "string" ? doc.client_uri.slice(0, 300) : undefined, logo_uri: undefined };
     const [saved] = await db.insert(schema.oauthClients).values({ id: clientId, kind: "cimd", name, redirectUris: uris, metadata: meta, fetchedAt: new Date() })
       .onConflictDoUpdate({ target: schema.oauthClients.id, set: { name, redirectUris: uris, metadata: meta, fetchedAt: new Date() } }).returning();
     return saved;
-  } catch { return row ?? null; }
+  } catch (e) { console.warn("CIMD fetch error:", url.hostname, (e as Error).message); return row ?? null; }
 }
 
 export async function issueToken(db: Db, kind: "access" | "refresh" | "pat", userId: string, opts: { grantId?: string | null; scopes: string[]; ttlSec: number; name?: string }) {
@@ -151,7 +154,9 @@ const asMeta = (c: Context<AppEnv>) => {
     revocation_endpoint: `${iss}/oauth/revoke`, scopes_supported: [...SCOPES], response_types_supported: ["code"], response_modes_supported: ["query"],
     grant_types_supported: ["authorization_code", "refresh_token"], code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["none"], revocation_endpoint_auth_methods_supported: ["none"],
-    client_id_metadata_document_supported: true, authorization_response_iss_parameter_supported: true,
+    // Client ID Metadata Documents are accepted when a client sends one, but not advertised: ChatGPT's document sits behind
+    // bot protection that refuses Worker fetches (403), and an advertised CIMD makes ChatGPT skip DCR. DCR always works.
+    client_id_metadata_document_supported: false, authorization_response_iss_parameter_supported: true,
     service_documentation: `${iss}/settings#mcp`,
   });
 };
@@ -177,10 +182,10 @@ oauth.post("/oauth/register", async (c) => {
   if (!body || typeof body !== "object") return err(c, "invalid_client_metadata", "JSON body required.");
   const uris = body.redirect_uris;
   if (!Array.isArray(uris) || !uris.length || uris.length > 10 || !uris.every(validRedirectUri)) return err(c, "invalid_redirect_uri", "redirect_uris must be 1-10 https, loopback http, or private-use scheme URIs.");
-  const method = body.token_endpoint_auth_method ?? "none";
-  if (method !== "none") return err(c, "invalid_client_metadata", "Only public clients (token_endpoint_auth_method=none) with PKCE are supported.");
+  // Every client is registered as a public client (PKCE, no secret); per RFC 7591 the server may replace requested
+  // metadata, and the response tells the client to use token_endpoint_auth_method=none. Unsupported grant types are dropped.
   const grants = Array.isArray(body.grant_types) ? body.grant_types : ["authorization_code"];
-  if (!grants.every((g) => g === "authorization_code" || g === "refresh_token")) return err(c, "invalid_client_metadata", "Unsupported grant_types.");
+  if (!grants.includes("authorization_code")) return err(c, "invalid_client_metadata", "grant_types must include authorization_code.");
   const name = typeof body.client_name === "string" && body.client_name.trim() ? body.client_name.trim().slice(0, 80) : "MCP client";
   const id = `vlm_client_${randomToken(16)}`;
   await c.var.db.insert(schema.oauthClients).values({ id, kind: "dcr", name, redirectUris: uris as string[], metadata: { client_uri: typeof body.client_uri === "string" ? body.client_uri.slice(0, 300) : undefined } });

@@ -55,8 +55,8 @@ check("protected-resource metadata: resource + authorization server", r.json.res
 check("PRM also at the root well-known path", (await A.call("/.well-known/oauth-protected-resource")).json.resource === `${BASE}/mcp`);
 r = await A.call("/.well-known/oauth-authorization-server");
 const as = r.json;
-check("AS metadata: S256, DCR, public clients, CIMD, iss", as.issuer === BASE && as.code_challenge_methods_supported?.includes("S256") && as.registration_endpoint === `${BASE}/oauth/register`
-  && as.token_endpoint_auth_methods_supported?.includes("none") && as.client_id_metadata_document_supported === true && as.authorization_response_iss_parameter_supported === true, r.text);
+check("AS metadata: S256, DCR, public clients, iss (CIMD not advertised)", as.issuer === BASE && as.code_challenge_methods_supported?.includes("S256") && as.registration_endpoint === `${BASE}/oauth/register`
+  && as.token_endpoint_auth_methods_supported?.includes("none") && as.client_id_metadata_document_supported === false && as.authorization_response_iss_parameter_supported === true, r.text);
 check("metadata is CORS-enabled", r.headers.get("access-control-allow-origin") === "*");
 r = await rpc(null, { jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
 check("unauthenticated /mcp → 401 with resource_metadata challenge", r.status === 401 && /resource_metadata="[^"]+oauth-protected-resource\/mcp"/.test(r.headers.get("www-authenticate") ?? ""), r.headers.get("www-authenticate"));
@@ -68,8 +68,10 @@ for (const bad of [["javascript:alert(1)"], ["http://evil.example/cb"], ["https:
   r = await A.call("/oauth/register", { body: { client_name: "Bad", redirect_uris: bad } });
   check(`DCR rejects redirect_uris ${JSON.stringify(bad)}`, r.status === 400 && r.json.error === "invalid_redirect_uri", r.text);
 }
-r = await A.call("/oauth/register", { body: { client_name: "Secret client", redirect_uris: ["https://ok.example/cb"], token_endpoint_auth_method: "client_secret_basic" } });
-check("DCR rejects confidential clients", r.status === 400);
+r = await A.call("/oauth/register", { body: { client_name: "Secret client", redirect_uris: ["https://ok.example/cb"], token_endpoint_auth_method: "client_secret_basic", grant_types: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"] } });
+check("DCR registers every client as public (auth method none, no secret, unsupported grants dropped)", r.status === 201 && r.json.token_endpoint_auth_method === "none" && !r.json.client_secret && r.json.grant_types.join() === "authorization_code,refresh_token", r.text);
+r = await A.call("/oauth/register", { body: { client_name: "Implicit", redirect_uris: ["https://ok.example/cb"], grant_types: ["implicit"] } });
+check("DCR requires authorization_code", r.status === 400);
 
 // ---------- full OAuth with the SDK client ----------
 /** OAuthClientProvider whose "browser" is a signed-in cookie session that approves the consent screen. */
