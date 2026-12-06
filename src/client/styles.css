@@ -55,6 +55,7 @@ button:disabled,.btn[aria-disabled=true]{cursor:not-allowed;color:var(--muted);b
 .ghost:disabled{background:transparent;border-color:transparent}
 .danger{color:var(--danger)}
 .danger.solid{background:var(--danger);color:var(--surface);border-color:var(--danger)}
+.danger.solid:disabled{background:var(--elevated);color:var(--muted);border-color:var(--border)}
 button.small,.btn.small,.btn.sm,button.sm{min-height:32px;padding:0 12px;font-size:13px;line-height:18px;border-radius:var(--r-sm)}
 .btn.icon,button.icon{width:40px;padding:0}.btn.icon.sm,button.icon.sm{width:32px;padding:0}
 .link{background:none;border:0;color:var(--accent);padding:0;min-height:24px;text-decoration:underline;text-underline-offset:3px}

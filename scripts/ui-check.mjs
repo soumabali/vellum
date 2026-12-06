@@ -185,6 +185,16 @@ try {
   await b.ev(`[...document.querySelectorAll('.deck-menu .menu [role=menuitem]')].filter(x=>x.offsetParent!==null).find(x=>x.textContent.trim()==="Delete")?.click();1`); await wait(600);
   check("design system Delete asks with the kit dialog (no native confirm)", await b.ev(`!!document.querySelector("dialog.dialog[open]") && /Delete this design system\?/.test(document.querySelector("dialog[open]")?.textContent ?? "") && window.__native===0`));
   await b.key("Escape"); await wait(200);
+
+  await b.go("/admin", 2000);
+  await b.ev(`window.__native=0;window.confirm=()=>{window.__native++;return true};1`);
+  await b.ev(`document.querySelector(".admin-table .actions [aria-haspopup=menu]")?.click();1`); await wait(300);
+  const adminMenu = await b.ev(`[...document.querySelectorAll(".menu [role=menuitem]")].filter(x=>x.offsetParent!==null).map(x=>x.textContent.trim())`);
+  check("admin user row menu offers Delete account for a non-admin", adminMenu.includes("Delete account"), (adminMenu || []).join("|"));
+  await b.ev(`[...document.querySelectorAll('.menu [role=menuitem]')].filter(x=>x.offsetParent!==null).find(x=>x.textContent.trim()==="Delete account")?.click();1`); await wait(600);
+  const dlg = await b.ev(`(()=>{const d=document.querySelector("dialog.dialog[open]"); if(!d) return null; const btn=[...d.querySelectorAll("button")].find(x=>x.textContent.trim()==="Delete account"); return {title:d.querySelector("h2")?.textContent, hasEmail:!!d.querySelector("input"), disabled:!!btn?.disabled, native:window.__native};})()`);
+  check("admin Delete account asks with a kit danger dialog that requires the email", !!dlg && /Delete this account\?/.test(dlg.title) && dlg.hasEmail && dlg.disabled && dlg.native===0, JSON.stringify(dlg));
+  await b.key("Escape"); await wait(200);
   const dupId = await b.ev(`fetch("/api/presentations/${DECK}/duplicate",{method:"POST"}).then(r=>r.json()).then(j=>j.presentation.id)`);
   const dupSlug = await b.ev(`fetch("/api/presentations/${dupId}/status",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({status:"password",password:"open-sesame-1"})}).then(r=>r.json()).then(j=>j.presentation.slug)`);
 

@@ -329,6 +329,46 @@ await sql`update presentations set deleted_at = now() - interval '31 days' where
 await A.call("/api/presentations");
 check("trash older than 30 days is purged", (await sql`select count(*)::int n from presentations where id = ${pid}`)[0].n === 0);
 
+// ---------- PT-14: admin can delete a non-admin account ----------
+const emailD = `dana-${tag}@test.local`;
+r = await anon().call("/api/auth/register", { body: { name: "Dana", email: emailD, password: PW } });
+check("throwaway user D registers", r.status === 200 && r.json.user.role === "user");
+const D = new Client();
+await D.call("/api/auth/login", { body: { email: emailD, password: PW } });
+const idD = (await sql`select id from users where email = ${emailD}`)[0].id;
+const dsD = await D.call("/api/design-systems", { body: { name: "Dana Brand", presetIndex: 0 } });
+const dsDId = dsD.json.designSystem.id;
+const pD = await D.call("/api/presentations", { body: { title: "Dana Public", designSystemId: dsDId } });
+const pidD = pD.json.presentation.id;
+await D.call(`/api/presentations/${pidD}/sample`, { method: "POST" });
+r = await D.call(`/api/presentations/${pidD}/status`, { body: { status: "public" } });
+const slugD = r.json.presentation.slug;
+check("D published a public deck", r.status === 200 && (await fetch(`${BASE}/p/${slugD}`)).status === 200);
+r = await admin.call(`/api/admin/design-systems/${dsDId}/make-global`, { method: "POST" });
+const copyD = r.json.designSystem;
+check("admin copied D's design system as a Vellum template", r.status === 200 && copyD.vellumOwned === true && copyD.id !== dsDId);
+check("non-admin cannot use the admin delete endpoint", (await A.call(`/api/admin/users/${idD}`, { method: "DELETE", body: { email: emailD } })).status === 403);
+check("admin delete requires the email confirmation", (await admin.call(`/api/admin/users/${idD}`, { method: "DELETE", body: { email: "wrong@test.local" } })).status === 400);
+const adminId = (await sql`select id from users where lower(email) = ${ADMIN_EMAIL}`)[0].id;
+check("admin cannot delete themselves via the admin endpoint", (await admin.call(`/api/admin/users/${adminId}`, { method: "DELETE", body: { email: ADMIN_EMAIL } })).status === 403);
+await admin.call(`/api/admin/users/${idB}`, { method: "PATCH", body: { role: "admin" } });
+check("admin cannot delete another admin", (await admin.call(`/api/admin/users/${idB}`, { method: "DELETE", body: { email: emailB } })).status === 403);
+await admin.call(`/api/admin/users/${idB}`, { method: "PATCH", body: { role: "user" } });
+await B.call("/api/auth/login", { body: { email: emailB, password: PW } });
+r = await admin.call(`/api/admin/users/${idA}/impersonate`, { method: "POST" });
+check("impersonation cannot delete an account", (await admin.call(`/api/admin/users/${idD}`, { method: "DELETE", body: { email: emailD } })).status === 403 && (await admin.call(`/api/admin/users/${idD}`, { method: "DELETE", body: { email: emailD } })).json.code === "read_only");
+await admin.call("/api/auth/stop-impersonating", { method: "POST" });
+r = await admin.call(`/api/admin/users/${idD}`, { method: "DELETE", body: { email: emailD } });
+check("admin can delete a non-admin user", r.status === 200 && r.json.ok === true && r.json.presentations >= 1 && r.json.designSystems >= 1, JSON.stringify(r.json));
+check("deleted user's data is gone", (await sql`select count(*)::int n from users where id = ${idD}`)[0].n === 0 && (await sql`select count(*)::int n from presentations where user_id = ${idD}`)[0].n === 0 && (await sql`select count(*)::int n from design_systems where user_id = ${idD}`)[0].n === 0);
+check("deleted user's public slug is 404", (await fetch(`${BASE}/p/${slugD}`)).status === 404);
+check("deleted user's session is invalid", (await D.call("/api/presentations")).status === 401 && (await D.call("/api/auth/login", { body: { email: emailD, password: PW } })).status === 401);
+check("Vellum template copy survives the owner's deletion", (await sql`select count(*)::int n from design_systems where id = ${copyD.id}`)[0].n === 1);
+const delAudit = (await admin.call("/api/admin/audit?action=user.delete")).json.entries;
+const delEntry = delAudit.find((e) => e.targetEmail === emailD && e.action === "user.delete");
+check("audit log records the admin deletion with counts", !!delEntry && delEntry.actorEmail === ADMIN_EMAIL.toLowerCase() && delEntry.meta?.presentations >= 1 && delEntry.meta?.designSystems >= 1, JSON.stringify(delEntry ?? delAudit[0]));
+await sql`delete from design_systems where id = ${copyD.id}`;
+
 // ---------- self-delete (also used for the production smoke user) ----------
 check("self-delete needs the password", (await C.call("/api/auth/delete-account", { body: { password: "wrong" } })).status === 401);
 check("self-delete", (await C.call("/api/auth/delete-account", { body: { password: temp } })).status === 200 && (await anon().call("/api/auth/login", { body: { email: emailC, password: temp } })).status === 401);

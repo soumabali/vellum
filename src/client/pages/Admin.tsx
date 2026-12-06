@@ -3,9 +3,9 @@ import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../App";
 import { Swatches } from "./DesignSystems";
-import { Dialog, Empty, Icon, useConfirm } from "../ui";
+import { ActionMenu, Dialog, Empty, Icon, useConfirm } from "../ui";
 
-type U = { id: string; email: string; name: string; role: "user" | "admin"; isActive: boolean; createdAt: string; lastLoginAt: string | null; decks: number };
+type U = { id: string; email: string; name: string; role: "user" | "admin"; isActive: boolean; createdAt: string; lastLoginAt: string | null; decks: number; presentations: number; designSystems: number };
 const when = (s: string | null) => (s ? new Date(s).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "never");
 
 export function AdminPage() {
@@ -36,6 +36,8 @@ function Users() {
   const [total, setTotal] = useState(0);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [temp, setTemp] = useState<{ email: string; password: string } | null>(null);
+  const [deleting, setDeleting] = useState<U | null>(null);
+  const [confirmEmail, setConfirmEmail] = useState("");
   const { ask, node: confirmNode } = useConfirm();
   const load = async (query = q) => { const r = await api(`/admin/users?q=${encodeURIComponent(query)}`); setRows(r.users); setTotal(r.total); };
   useEffect(() => { const t = setTimeout(() => load(q), 200); return () => clearTimeout(t); }, [q]);
@@ -75,6 +77,7 @@ function Users() {
                   {!self && <button className="ghost small" onClick={() => run(() => api(`/admin/users/${u.id}`, { method: "PATCH", body: { isActive: !u.isActive } }), `${u.email} ${u.isActive ? "disabled" : "enabled"}`)}>{u.isActive ? "Disable" : "Enable"}</button>}
                   <button className="ghost small" onClick={async () => (await ask({ title: "Reset password?", body: `Reset the password for ${u.email}? They are signed out everywhere.`, confirmLabel: "Reset password", danger: true })) && run(async () => { const r = await api(`/admin/users/${u.id}/reset-password`, { method: "POST" }); setTemp({ email: u.email, password: r.temporaryPassword }); }, `Password reset for ${u.email}`)}>Reset password</button>
                   {u.role !== "admin" && u.isActive && <button className="small" onClick={() => viewAs(u)} title="Read-only, 30 minutes, recorded in the audit log"><Icon name="eye" size={16} />View as</button>}
+                  {!self && u.role !== "admin" && <ActionMenu label={`More actions for ${u.email}`} items={[{ label: "Delete account", icon: "trash-2", danger: true, onClick: () => { setConfirmEmail(""); setDeleting(u); } }]} />}
                 </td>
               </tr>
             );
@@ -89,6 +92,22 @@ function Users() {
           <div className="row end"><button className="ghost" onClick={() => navigator.clipboard?.writeText(temp.password)}><Icon name="copy" size={16} />Copy</button><button className="primary" onClick={() => setTemp(null)}>Done</button></div>
         </Dialog>
       )}
+      {deleting && (
+        <Dialog title="Delete this account?" onClose={() => setDeleting(null)}>
+          <p>This permanently deletes {deleting.name}’s account, including {deleting.presentations} presentation{deleting.presentations === 1 ? "" : "s"} and {deleting.designSystems} design system{deleting.designSystems === 1 ? "" : "s"}, plus chat history, uploads and connected-app access. Public links will stop working. Vellum templates copied from their systems are not affected. This cannot be undone.</p>
+          <label>Type {deleting.email} to confirm
+            <input value={confirmEmail} onChange={(e) => setConfirmEmail(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} aria-label={`Type ${deleting.email} to confirm`} />
+          </label>
+          <div className="row end">
+            <button type="button" className="ghost" onClick={() => setDeleting(null)}>Cancel</button>
+            <button type="button" className="danger solid" disabled={confirmEmail.trim().toLowerCase() !== deleting.email.toLowerCase()} onClick={() => {
+              const u = deleting;
+              setDeleting(null);
+              run(() => api(`/admin/users/${u.id}`, { method: "DELETE", body: { email: confirmEmail.trim() } }), `Deleted ${u.email}`);
+            }}>Delete account</button>
+          </div>
+        </Dialog>
+      )}
       {confirmNode}
     </div>
   );
@@ -96,7 +115,7 @@ function Users() {
 
 const ACTIONS: Record<string, string> = {
   "impersonate.start": "Started viewing as", "impersonate.stop": "Stopped viewing as", "user.disable": "Disabled", "user.enable": "Enabled",
-  "user.role": "Changed role of", "user.reset_password": "Reset password of", "user.self_delete": "Deleted own account", "design_system.promote": "Promoted design system to global", "design_system.demote": "Made design system private",
+  "user.role": "Changed role of", "user.reset_password": "Reset password of", "user.self_delete": "Deleted own account", "user.delete": "Deleted account of", "design_system.promote": "Promoted design system to global", "design_system.demote": "Made design system private",
   "design_system.make_global": "Copied as Vellum template", "mcp.grant": "MCP: connected app", "mcp.grant.revoke": "MCP: disconnected app", "mcp.pat.create": "MCP: created access token", "mcp.pat.revoke": "MCP: revoked access token", "mcp.denied": "MCP: denied (scope)",
 };
 const actionLabel = (a: string) => ACTIONS[a] ?? (a.startsWith("mcp.tool.") ? `MCP: ${a.slice(9)}` : a);

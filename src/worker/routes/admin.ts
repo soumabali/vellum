@@ -5,9 +5,10 @@ import { recordCreate } from "../services/dsVersions";
 import type { AppEnv } from "../env";
 import { schema } from "../db";
 import { hashPassword, randomToken } from "../lib/crypto";
-import { audit } from "../lib/security";
+import { audit, rateLimit } from "../lib/security";
 import { createImpersonation, requireAdmin, IMPERSONATION_MINUTES } from "../middleware/auth";
 import { publicUser } from "./auth";
+import { accountAssetCounts, deleteUserAccount } from "../services/accounts";
 
 export const admin = new Hono<AppEnv>();
 admin.use("*", requireAdmin);
@@ -17,11 +18,15 @@ const isUuid = (s: string) => /^[0-9a-f-]{36}$/i.test(s);
 admin.get("/users", async (c) => {
   const q = (c.req.query("q") ?? "").trim().slice(0, 100);
   const where = q ? or(ilike(schema.users.email, `%${q}%`), ilike(schema.users.name, `%${q}%`)) : undefined;
-  const decks = c.var.db.select({ userId: schema.presentations.userId, n: count().as("n") }).from(schema.presentations).where(isNull(schema.presentations.deletedAt)).groupBy(schema.presentations.userId).as("decks");
+  const decks = c.var.db.select({ userId: schema.presentations.userId, n: count().as("decks_n") }).from(schema.presentations).where(isNull(schema.presentations.deletedAt)).groupBy(schema.presentations.userId).as("decks");
+  const allDecks = c.var.db.select({ userId: schema.presentations.userId, n: count().as("all_decks_n") }).from(schema.presentations).groupBy(schema.presentations.userId).as("all_decks");
+  const systems = c.var.db.select({ userId: schema.designSystems.userId, n: count().as("systems_n") }).from(schema.designSystems).groupBy(schema.designSystems.userId).as("systems");
   const rows = await c.var.db.select({
     id: schema.users.id, email: schema.users.email, name: schema.users.name, role: schema.users.role, isActive: schema.users.isActive,
     createdAt: schema.users.createdAt, lastLoginAt: schema.users.lastLoginAt, decks: sql<number>`coalesce(${decks.n}, 0)::int`,
-  }).from(schema.users).leftJoin(decks, eq(decks.userId, schema.users.id)).where(where).orderBy(desc(schema.users.createdAt)).limit(200);
+    presentations: sql<number>`coalesce(${allDecks.n}, 0)::int`,
+    designSystems: sql<number>`coalesce(${systems.n}, 0)::int`,
+  }).from(schema.users).leftJoin(decks, eq(decks.userId, schema.users.id)).leftJoin(allDecks, eq(allDecks.userId, schema.users.id)).leftJoin(systems, eq(systems.userId, schema.users.id)).where(where).orderBy(desc(schema.users.createdAt)).limit(200);
   const [{ total }] = await c.var.db.select({ total: count() }).from(schema.users);
   return c.json({ users: rows, total });
 });
@@ -74,6 +79,25 @@ admin.post("/users/:id/impersonate", async (c) => {
   const expiresAt = await createImpersonation(c, c.var.user, u);
   await audit(c, "impersonate.start", { userId: u.id, email: u.email }, { minutes: IMPERSONATION_MINUTES, readOnly: true });
   return c.json({ ok: true, expiresAt });
+});
+
+const DeleteAccount = z.object({ email: z.string().trim().min(1).max(200) });
+/** Admins may delete a non-admin user (not themselves, not another admin). Confirm by typing the email. */
+admin.delete("/users/:id", async (c) => {
+  const actor = c.var.user;
+  const rl = await rateLimit(c.var.db, `admin:delete-user:${actor.id}`, 10, 900);
+  if (!rl.ok) return c.json({ error: `Too many attempts. Try again in ${Math.ceil(rl.retryAfter / 60)} minute${rl.retryAfter > 60 ? "s" : ""}.`, code: "rate_limited" }, 429, { "retry-after": String(rl.retryAfter) });
+  const u = await target(c, c.req.param("id"));
+  if (!u) return c.json({ error: "User not found" }, 404);
+  if (u.id === actor.id) return c.json({ error: "You cannot delete your own account from here." }, 403);
+  if (u.role === "admin") return c.json({ error: "Admin accounts cannot be deleted." }, 403);
+  const body = DeleteAccount.safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success || body.data.email.toLowerCase() !== u.email.toLowerCase()) return c.json({ error: "Type the user's email to confirm." }, 400);
+  const counts = await accountAssetCounts(c.var.db, u.id);
+  await deleteUserAccount(c.env, c.var.db, u.id);
+  // After the user row is gone, audit keeps the email and counts (target_user_id would be set null anyway).
+  await audit(c, "user.delete", { email: u.email }, counts);
+  return c.json({ ok: true, ...counts });
 });
 
 admin.get("/audit", async (c) => {

@@ -57,8 +57,8 @@ included in published HTML.
 
 ```bash
 npm run mock:openai &      # in another terminal, with npm run dev running
-node scripts/e2e-accounts.mjs  # 115 checks: open registration, rate limits, roles, admin, impersonation read-only + expiry,
-                               # audit log, draft/public/password/trash, owner-only delete, design-system trash, unlock cookie, slug redirects, OG meta,
+node scripts/e2e-accounts.mjs  # 129 checks: open registration, rate limits, roles, admin, impersonation read-only + expiry,
+                               # audit log, draft/public/password/trash, owner-only delete, design-system trash, admin delete-account, unlock cookie, slug redirects, OG meta,
                                # HTML upload + sandbox origin CSP, ingest preview/approve/promote, insight notes, convert
 node scripts/e2e-mcp.mjs   # 133 checks: MCP + OAuth 2.1 end to end with the official MCP SDK client (discovery, DCR, PKCE,
                            # consent, tools, strict schemas, drafts/versions, previews + expiry, scopes, revocation, refresh
@@ -232,7 +232,7 @@ Unpublish removes the public object, so drafts are never reachable. Draft previe
 - **Admin** (`/admin`): user search, enable/disable (signs the user out), role change, reset password (one-time
   temporary password), **View as** (impersonation): separate `vellum_imp` cookie, 30 minutes, read-only (every
   non-GET API call returns 403 `read_only`), admins cannot be impersonated, a banner shows "Viewing as …".
-  All of it lands in `audit_log` (Audit tab). Insights and global design systems have their own tabs.
+  All of it lands in `audit_log` (Audit tab). Insights and global design systems have their own tabs. An admin can **Delete account** for a non-admin user (row kebab; hidden for other admins and themselves). The kit confirm dialog requires typing the user's email and shows how many presentations and design systems will be removed. The server reuses the self-delete cleanup (decks, design systems, chat, uploads, sessions, MCP grants/PATs); Vellum template copies owned by the promoting admin stay; public slugs 404. Admins and self-delete via this endpoint return 403; impersonation is 403 `read_only`. Rate-limited (10 / 15 min per admin). Audit action `user.delete` records the actor, target email and counts. Self-delete remains in Settings › General.
 - **Status.** `draft` (owner only; others get 404), `public`, `password` (server-rendered unlock form, PBKDF2 hash,
   10 attempts per 15 min per IP+deck, signed `vp_{shortid}` cookie bound to `password_version`, so changing the
   password logs everyone out), `deleted` (Trash for 30 days, restore as draft, purge on next list). Only the owner can move a deck to Trash or delete it forever (admins and other users get 404; impersonation is 403). Delete is in the presentation card/list kebab and the studio menu, hidden during “View as”.
