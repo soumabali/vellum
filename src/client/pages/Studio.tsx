@@ -180,7 +180,7 @@ export function StudioPage() {
     { label: "Duplicate", icon: "copy-plus", disabled: exportBlocked, onClick: duplicate },
     { label: "Export HTML (works offline)", icon: "download", disabled: exportBlocked, href: `/api/presentations/${id}/export/html`, download: true },
     ...(!isHtml ? [{ label: "Export PDF (opens print view)", icon: "printer", disabled: exportBlocked, href: `/api/presentations/${id}/export/pdf` } as MenuItem] : []),
-    ...(!deleted ? [{ label: "Move to Trash", icon: "trash-2", disabled: readOnly, danger: true, onClick: moveToTrash } as MenuItem] : []),
+    ...(!deleted && !readOnly ? [{ label: "Delete", icon: "trash-2", danger: true, onClick: moveToTrash } as MenuItem] : []),
   ];
 
   return (

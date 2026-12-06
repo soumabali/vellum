@@ -406,6 +406,10 @@ check("owner's later edit doesn't change the copy", (await sql`select name from 
 await A.call(`/api/design-systems/${dsId}`, { method: "DELETE" });
 check("owner's deletion doesn't delete the copy", (await sql`select count(*)::int n from design_systems where id = ${copy.id}`)[0].n === 1);
 check("preview link dies with the deleted design system", (await fetch(purl)).status === 404);
+res = await callTool(pat2.token, "list_design_systems");
+check("deleted design system is hidden from MCP list_design_systems", !res.isError && !(res.structuredContent.designSystems ?? []).some((d) => d.id === dsId));
+res = await callTool(pat2.token, "get_design_system", { id: dsId });
+check("MCP get_design_system cannot fetch a deleted system", res.isError && /not found/i.test(res.content[0].text));
 r = await admin.call(`/api/admin/design-systems/${copy.id}/make-global`, { method: "POST" });
 check("can't make a template of a template", r.status === 400);
 

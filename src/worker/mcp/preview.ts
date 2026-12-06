@@ -47,7 +47,7 @@ async function verified(c: Context<AppEnv>) {
   if (!/^[0-9a-f-]{36}$/.test(id) || !Number.isInteger(e) || !/^[A-Za-z0-9_-]{20,100}$/.test(sig)) return { error: message("Preview not found", "This link is not valid.", 404) };
   const [ds] = await c.var.db.select().from(schema.designSystems).where(eq(schema.designSystems.id, id)).limit(1);
   // Signature binds design system + owner, so a deleted or transferred system invalidates the link.
-  if (!ds || !safeEqual(sig, await sign(c.env, ds, e))) return { error: message("Preview not found", "This link is not valid, or the design system was deleted.", 404) };
+  if (!ds || ds.deletedAt || !safeEqual(sig, await sign(c.env, ds, e))) return { error: message("Preview not found", "This link is not valid, or the design system was deleted.", 404) };
   if (e < Date.now() / 1000) return { error: message("Preview link expired", "Preview links last 30 minutes. Ask your assistant for a new preview link.", 410) };
   return { ds, exp: e, sig };
 }

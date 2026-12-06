@@ -278,6 +278,41 @@ check("uploaded deck wrapper has share meta", html.includes('<meta property="og:
 r = await A.call(`/api/presentations/${hp.id}/convert`, { method: "POST" });
 check("Convert to Vellum format (user's AI token, mock)", r.status === 200 && r.json.presentation.sourceKind === "vellum" && r.json.presentation.document.slides.length >= 3 && r.json.presentation.status === "draft", `${r.status} ${r.json.error ?? ""}`);
 
+// ---------- PT-12: owner-only delete, design system trash ----------
+const dsOwn = await A.call("/api/design-systems", { body: { name: "Owner DS", presetIndex: 0 } });
+const dsOwnId = dsOwn.json.designSystem.id;
+const used = await A.call("/api/presentations", { body: { title: "Snapshot deck", designSystemId: dsOwnId } });
+const usedId = used.json.presentation.id;
+await A.call(`/api/presentations/${usedId}/sample`, { method: "POST" });
+check("delete forever needs the design system in Trash first", (await A.call(`/api/design-systems/${dsOwnId}?permanent=1`, { method: "DELETE" })).status === 409);
+check("other user cannot delete the owner's deck", (await B.call(`/api/presentations/${usedId}`, { method: "DELETE" })).status === 404);
+check("admin cannot delete another user's deck", (await admin.call(`/api/presentations/${usedId}`, { method: "DELETE" })).status === 404);
+check("other user cannot delete the owner's design system", (await B.call(`/api/design-systems/${dsOwnId}`, { method: "DELETE" })).status === 404);
+check("admin cannot delete another user's design system", (await admin.call(`/api/design-systems/${dsOwnId}`, { method: "DELETE" })).status === 404);
+check("non-owner delete did not trash the deck or design system", (await A.call("/api/presentations")).json.presentations.some((x) => x.id === usedId) && (await A.call("/api/design-systems")).json.designSystems.some((d) => d.id === dsOwnId));
+r = await admin.call(`/api/admin/users/${idA}/impersonate`, { method: "POST" });
+check("impersonation cannot delete a design system", (await admin.call(`/api/design-systems/${dsOwnId}`, { method: "DELETE" })).status === 403 && (await admin.call(`/api/design-systems/${dsOwnId}`, { method: "DELETE" })).json.code === "read_only");
+await admin.call("/api/auth/stop-impersonating", { method: "POST" });
+r = await A.call(`/api/design-systems/${dsOwnId}`, { method: "DELETE" });
+check("owner can move a design system to Trash (30 days)", r.status === 200 && Math.round((new Date(r.json.purgeAt) - Date.now()) / 864e5) === 30);
+check("deleted design system hidden from the owner's list", !(await A.call("/api/design-systems")).json.designSystems.some((d) => d.id === dsOwnId));
+check("deleted design system hidden from other users' lists", !(await B.call("/api/design-systems")).json.designSystems.some((d) => d.id === dsOwnId));
+check("deleted design system hidden from the admin list", !(await admin.call("/api/admin/design-systems")).json.designSystems.some((d) => d.id === dsOwnId));
+check("GET of a deleted design system is 404", (await A.call(`/api/design-systems/${dsOwnId}`)).status === 404);
+check("trash lists the deleted design system", (await A.call("/api/design-systems?trash=1")).json.designSystems.some((d) => d.id === dsOwnId));
+const still = await A.call(`/api/presentations/${usedId}`);
+const prev = await A.call(`/api/presentations/${usedId}/preview`);
+check("existing deck still renders after its design system is deleted", still.status === 200 && still.json.presentation.document.slides.length >= 1 && prev.status === 200 && /<html/i.test(prev.text));
+check("cannot create a new deck from a deleted design system", (await A.call("/api/presentations", { body: { title: "From trash", designSystemId: dsOwnId } })).status === 404);
+r = await A.call(`/api/design-systems/${dsOwnId}/restore`, { method: "POST" });
+check("owner can restore a design system from Trash", r.status === 200 && (await A.call("/api/design-systems")).json.designSystems.some((d) => d.id === dsOwnId));
+check("restored design system can be used for a new deck", (await A.call("/api/presentations", { body: { title: "After restore", designSystemId: dsOwnId } })).status === 200);
+await A.call(`/api/design-systems/${dsOwnId}`, { method: "DELETE" });
+await sql`update design_systems set deleted_at = now() - interval '31 days' where id = ${dsOwnId}`;
+await A.call("/api/design-systems");
+check("design system trash older than 30 days is purged", (await sql`select count(*)::int n from design_systems where id = ${dsOwnId}`)[0].n === 0);
+check("purging a design system does not delete decks that used it", (await A.call(`/api/presentations/${usedId}`)).status === 200);
+
 // ---------- soft delete / trash / restore ----------
 r = await A.call(`/api/presentations/${pid}`, { method: "DELETE" });
 check("delete moves to trash (30 days)", r.status === 200 && Math.round((new Date(r.json.purgeAt) - Date.now()) / 864e5) === 30);

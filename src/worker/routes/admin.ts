@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { count, desc, eq, ilike, like, or, sql, isNull } from "drizzle-orm";
+import { and, count, desc, eq, ilike, like, or, sql, isNull } from "drizzle-orm";
 import { recordCreate } from "../services/dsVersions";
 import type { AppEnv } from "../env";
 import { schema } from "../db";
@@ -99,7 +99,7 @@ admin.get("/design-systems", async (c) => {
     tokens: schema.designSystems.tokens, updatedAt: schema.designSystems.updatedAt, createdAt: schema.designSystems.createdAt, userId: schema.designSystems.userId,
     email: schema.users.email, ownerName: schema.users.name, versionCount: versions.n })
     .from(schema.designSystems).innerJoin(schema.users, eq(schema.users.id, schema.designSystems.userId)).leftJoin(versions, eq(versions.dsId, schema.designSystems.id))
-    .where(q ? or(ilike(schema.designSystems.name, `%${q}%`), ilike(schema.users.email, `%${q}%`)) : undefined)
+    .where(and(isNull(schema.designSystems.deletedAt), q ? or(ilike(schema.designSystems.name, `%${q}%`), ilike(schema.users.email, `%${q}%`)) : undefined))
     .orderBy(desc(schema.designSystems.updatedAt)).limit(500);
   return c.json({ designSystems: rows.map((r) => ({ ...r, versionCount: Number(r.versionCount ?? 1) })) });
 });
@@ -108,7 +108,7 @@ admin.get("/design-systems", async (c) => {
 admin.post("/design-systems/:id/make-global", async (c) => {
   const id = c.req.param("id");
   if (!isUuid(id)) return c.json({ error: "Not found" }, 404);
-  const [src] = await c.var.db.select().from(schema.designSystems).where(eq(schema.designSystems.id, id)).limit(1);
+  const [src] = await c.var.db.select().from(schema.designSystems).where(and(eq(schema.designSystems.id, id), isNull(schema.designSystems.deletedAt))).limit(1);
   if (!src) return c.json({ error: "Not found" }, 404);
   if (src.vellumOwned) return c.json({ error: "This is already a Vellum template." }, 400);
   const [copy] = await c.var.db.insert(schema.designSystems).values({
@@ -126,7 +126,7 @@ admin.post("/design-systems/:id/visibility", async (c) => {
   const id = c.req.param("id");
   const body = Visibility.safeParse(await c.req.json().catch(() => ({})));
   if (!isUuid(id) || !body.success) return c.json({ error: "Invalid request" }, 400);
-  const [ds] = await c.var.db.update(schema.designSystems).set({ visibility: body.data.visibility, updatedAt: new Date() }).where(eq(schema.designSystems.id, id)).returning();
+  const [ds] = await c.var.db.update(schema.designSystems).set({ visibility: body.data.visibility, updatedAt: new Date() }).where(and(eq(schema.designSystems.id, id), isNull(schema.designSystems.deletedAt))).returning();
   if (!ds) return c.json({ error: "Not found" }, 404);
   await audit(c, body.data.visibility === "global" ? "design_system.promote" : "design_system.demote", { userId: ds.userId, id: ds.id }, { name: ds.name });
   return c.json({ ok: true });

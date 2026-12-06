@@ -41,6 +41,11 @@ export function PresentationsPage() {
   useEffect(() => { setRows(null); load(); }, [trash]);
   const act = async (fn: () => Promise<unknown>) => { setError(""); try { await fn(); await load(); } catch (e) { setError((e as Error).message); } };
   const duplicate = (r: Row) => act(async () => { const d = await api(`/presentations/${r.id}/duplicate`, { method: "POST" }); nav(`/studio/${d.presentation.id}`); });
+  const viewingAs = !!state.impersonation;
+  const moveToTrash = (r: Row) => act(async () => {
+    if (!(await ask({ title: "Move to Trash?", body: <>“{r.title}” moves to the Trash. Shared links stop working until you restore it and share it again. It is deleted for good after 30 days.</>, confirmLabel: "Move to Trash", danger: true }))) return;
+    await api(`/presentations/${r.id}`, { method: "DELETE" });
+  });
   const needle = q.trim().toLowerCase();
   const shown = rows?.filter((r) => !needle || r.title.toLowerCase().includes(needle)) ?? null;
   const first = state.user!.name.split(" ")[0];
@@ -64,8 +69,8 @@ export function PresentationsPage() {
           <tbody>{shown.map((r) => (
             <tr key={r.id}><td><b>{r.title}</b><span className="muted small">{r.slideCount} slides{r.sourceKind === "html" ? " · uploaded HTML" : ""}</span></td>
               <td className="small">{r.purgeAt ? new Date(r.purgeAt).toLocaleDateString(undefined, { dateStyle: "medium" }) : ""}</td>
-              <td className="actions"><button className="small" onClick={() => act(() => api(`/presentations/${r.id}/restore`, { method: "POST" }))}><Icon name="rotate-ccw" size={16} />Restore</button>
-                <button className="ghost small danger" onClick={async () => { if (await ask({ title: "Delete forever?", body: <>“{r.title}” will be deleted permanently. This cannot be undone.</>, confirmLabel: "Delete forever", danger: true })) act(() => api(`/presentations/${r.id}?permanent=1`, { method: "DELETE" })); }}>Delete forever</button></td></tr>
+              <td className="actions">{!viewingAs && <><button className="small" onClick={() => act(() => api(`/presentations/${r.id}/restore`, { method: "POST" }))}><Icon name="rotate-ccw" size={16} />Restore</button>
+                <button className="ghost small danger" onClick={async () => { if (await ask({ title: "Delete forever?", body: <>“{r.title}” will be deleted permanently. This cannot be undone.</>, confirmLabel: "Delete forever", danger: true })) act(() => api(`/presentations/${r.id}?permanent=1`, { method: "DELETE" })); }}>Delete forever</button></>}</td></tr>
           ))}</tbody></table></div>
       ))}
       {!trash && rows && rows.length === 0 && !error && (
@@ -84,9 +89,10 @@ export function PresentationsPage() {
               <div className="deck-meta"><span className="t"><b>{r.title}</b><span>{r.sourceKind === "html" ? "Uploaded HTML" : `${r.slideCount} slides`} · {ago(r.updatedAt)}</span></span><StatusPill status={r.status} /></div>
             </Link>
             <ActionMenu className="deck-menu" label={`Actions for ${r.title}`} items={[
-              { label: "Duplicate", icon: "copy-plus", disabled: !!state.impersonation, onClick: () => duplicate(r) },
-              { label: "Export HTML (works offline)", icon: "download", disabled: !!state.impersonation, href: `/api/presentations/${r.id}/export/html`, download: true },
-              ...(r.sourceKind === "html" ? [] : [{ label: "Export PDF (opens print view)", icon: "printer" as const, disabled: !!state.impersonation, href: `/api/presentations/${r.id}/export/pdf` }]),
+              { label: "Duplicate", icon: "copy-plus", disabled: viewingAs, onClick: () => duplicate(r) },
+              { label: "Export HTML (works offline)", icon: "download", disabled: viewingAs, href: `/api/presentations/${r.id}/export/html`, download: true },
+              ...(r.sourceKind === "html" ? [] : [{ label: "Export PDF (opens print view)", icon: "printer" as const, disabled: viewingAs, href: `/api/presentations/${r.id}/export/pdf` }]),
+              ...(!viewingAs ? [{ label: "Delete", icon: "trash-2" as const, danger: true, onClick: () => moveToTrash(r) }] : []),
             ]} />
           </div>
         ))}

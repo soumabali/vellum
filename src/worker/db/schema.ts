@@ -111,8 +111,9 @@ export const designSystems = pgTable("design_systems", {
   templateSourceId: uuid("template_source_id"),
   // Set on the owner's original when an admin copied it as a Vellum template (badge in the app).
   templateUsedAt: timestamp("template_used_at", { withTimezone: true }),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }), // soft delete (trash, 30 days)
   ...timestamps,
-}, (t) => [index("design_systems_user_idx").on(t.userId)]);
+}, (t) => [index("design_systems_user_idx").on(t.userId), index("design_systems_deleted_idx").on(t.deletedAt)]);
 
 /** Full history of a design system. Never edited after insert; restore copies an old version into a new one. */
 export const designSystemVersions = pgTable("design_system_versions", {

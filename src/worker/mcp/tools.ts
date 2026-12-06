@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { and, count, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, isNull } from "drizzle-orm";
 import type { Context } from "hono";
 import type { AppEnv } from "../env";
 import { schema } from "../db";
@@ -29,7 +29,7 @@ export const fail = (message: string): ToolResult => ({ content: [{ type: "text"
 /** Only the caller's own, non-Vellum-owned design systems are reachable, admins included. */
 async function ownDs(ctx: ToolCtx, id: string): Promise<DesignSystem> {
   const [ds] = await ctx.c.var.db.select().from(schema.designSystems)
-    .where(and(eq(schema.designSystems.id, id), eq(schema.designSystems.userId, ctx.auth.user.id), eq(schema.designSystems.vellumOwned, false))).limit(1);
+    .where(and(eq(schema.designSystems.id, id), eq(schema.designSystems.userId, ctx.auth.user.id), eq(schema.designSystems.vellumOwned, false), isNull(schema.designSystems.deletedAt), isNull(schema.designSystems.deletedAt))).limit(1);
   if (!ds) throw new ToolError(`Design system ${id} not found among your design systems. Call list_design_systems for valid ids.`);
   return ds;
 }
@@ -60,7 +60,7 @@ export const TOOLS: Tool[] = [
     description: "Lists the signed-in user's own Vellum design systems (id, name, description, active and draft version numbers). Use the ids with the other tools.",
     input: z.object({}).strict(),
     run: async (ctx) => {
-      const rows = await ctx.c.var.db.select().from(schema.designSystems).where(and(eq(schema.designSystems.userId, ctx.auth.user.id), eq(schema.designSystems.vellumOwned, false))).orderBy(desc(schema.designSystems.updatedAt)).limit(MAX_DESIGN_SYSTEMS);
+      const rows = await ctx.c.var.db.select().from(schema.designSystems).where(and(eq(schema.designSystems.userId, ctx.auth.user.id), eq(schema.designSystems.vellumOwned, false), isNull(schema.designSystems.deletedAt))).orderBy(desc(schema.designSystems.updatedAt)).limit(MAX_DESIGN_SYSTEMS);
       return ok({ designSystems: rows.map(summary), count: rows.length });
     },
   },
@@ -97,7 +97,7 @@ export const TOOLS: Tool[] = [
     }).strict(),
     run: async (ctx, a: { name: string; description?: string; base_preset?: string; tokens?: z.infer<typeof TokensPatchSchema>; rules?: z.infer<typeof RulesPatchSchema> }) => {
       const db = ctx.c.var.db;
-      const [{ n }] = await db.select({ n: count() }).from(schema.designSystems).where(eq(schema.designSystems.userId, ctx.auth.user.id));
+      const [{ n }] = await db.select({ n: count() }).from(schema.designSystems).where(and(eq(schema.designSystems.userId, ctx.auth.user.id), isNull(schema.designSystems.deletedAt)));
       if (n >= MAX_DESIGN_SYSTEMS) throw new ToolError(`You already have ${n} design systems (limit ${MAX_DESIGN_SYSTEMS}). Update an existing one instead.`);
       const preset = DESIGN_PRESETS.find((p) => p.name === a.base_preset) ?? DESIGN_PRESETS[0];
       const { tokens, notes } = applyTokensPatch(preset.tokens, a.tokens);
@@ -194,7 +194,7 @@ export const TOOLS: Tool[] = [
     input: z.object({ query: z.string().trim().max(200).describe("Search words; empty lists everything") }).strict(),
     run: async (ctx, a: { query: string }) => {
       const q = a.query.toLowerCase();
-      const rows = await ctx.c.var.db.select().from(schema.designSystems).where(and(eq(schema.designSystems.userId, ctx.auth.user.id), eq(schema.designSystems.vellumOwned, false))).orderBy(desc(schema.designSystems.updatedAt)).limit(MAX_DESIGN_SYSTEMS);
+      const rows = await ctx.c.var.db.select().from(schema.designSystems).where(and(eq(schema.designSystems.userId, ctx.auth.user.id), eq(schema.designSystems.vellumOwned, false), isNull(schema.designSystems.deletedAt))).orderBy(desc(schema.designSystems.updatedAt)).limit(MAX_DESIGN_SYSTEMS);
       const words = q.split(/\s+/).filter(Boolean);
       const hit = (s: string) => !words.length || words.some((w) => s.toLowerCase().includes(w));
       const results = [

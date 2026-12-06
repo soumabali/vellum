@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { and, desc, eq, or } from "drizzle-orm";
+import { and, desc, eq, isNull, isNotNull, lt, or } from "drizzle-orm";
 import type { AppEnv } from "../env";
 import { schema } from "../db";
 import { DESIGN_PRESETS, DesignTokensSchema, normalizeTokens } from "../../shared/tokens";
@@ -9,15 +9,34 @@ import { renderPresentation } from "../services/render";
 import { activateVersion, addVersion, discardDraft, listVersions, recordCreate, getVersion } from "../services/dsVersions";
 
 export const designSystems = new Hono<AppEnv>();
+export const TRASH_DAYS = 30;
 
 const own = (userId: string, id: string) => and(eq(schema.designSystems.id, id), eq(schema.designSystems.userId, userId));
+const live = isNull(schema.designSystems.deletedAt);
+const ownLive = (userId: string, id: string) => and(own(userId, id), live);
 const isUuid = (s: string) => /^[0-9a-f-]{36}$/i.test(s);
-/** Own systems plus admin-promoted global ones (read-only for everyone but the owner). */
-export const visibleTo = (userId: string) => or(eq(schema.designSystems.userId, userId), eq(schema.designSystems.visibility, "global"));
+/** Own (not trashed) systems plus admin-promoted global ones (read-only for everyone but the owner). */
+export const visibleTo = (userId: string) => and(live, or(eq(schema.designSystems.userId, userId), eq(schema.designSystems.visibility, "global")));
+
+const view = (r: typeof schema.designSystems.$inferSelect, userId: string) => ({
+  ...r, owned: r.userId === userId, ...(r.userId === userId ? {} : { templateSourceId: null, draftVersion: null }),
+  purgeAt: r.deletedAt ? new Date(r.deletedAt.getTime() + TRASH_DAYS * 864e5) : null,
+});
+
+/** Hard delete: versions cascade; presentations keep their snapshot (design_system_id is set null). */
+export async function purgeDesignSystem(db: AppEnv["Variables"]["db"], id: string) {
+  await db.delete(schema.designSystems).where(eq(schema.designSystems.id, id));
+}
 
 designSystems.get("/", async (c) => {
-  const rows = await c.var.db.select().from(schema.designSystems).where(visibleTo(c.var.user.id)).orderBy(desc(schema.designSystems.updatedAt));
-  return c.json({ designSystems: rows.map((r) => ({ ...r, owned: r.userId === c.var.user.id, ...(r.userId === c.var.user.id ? {} : { templateSourceId: null, draftVersion: null }) })) });
+  const { db, user } = c.var;
+  const expired = await db.select().from(schema.designSystems).where(and(eq(schema.designSystems.userId, user.id), lt(schema.designSystems.deletedAt, new Date(Date.now() - TRASH_DAYS * 864e5))));
+  for (const ds of expired) await purgeDesignSystem(db, ds.id);
+  const trash = c.req.query("trash") === "1";
+  const rows = await db.select().from(schema.designSystems)
+    .where(trash ? and(eq(schema.designSystems.userId, user.id), isNotNull(schema.designSystems.deletedAt)) : visibleTo(user.id))
+    .orderBy(desc(trash ? schema.designSystems.deletedAt : schema.designSystems.updatedAt));
+  return c.json({ designSystems: rows.map((r) => view(r, user.id)) });
 });
 
 designSystems.get("/presets", (c) => c.json({ presets: DESIGN_PRESETS.map((p, i) => ({ index: i, ...p })) }));
@@ -50,7 +69,7 @@ designSystems.put("/:id", async (c) => {
   if (!isUuid(id)) return c.json({ error: "Not found" }, 404);
   const body = Update.safeParse(await c.req.json().catch(() => ({})));
   if (!body.success) return c.json({ error: body.error.issues[0].message }, 400);
-  const [cur] = await c.var.db.select().from(schema.designSystems).where(own(c.var.user.id, id)).limit(1);
+  const [cur] = await c.var.db.select().from(schema.designSystems).where(ownLive(c.var.user.id, id)).limit(1);
   if (!cur) return c.json({ error: "Not found" }, 404);
   let tokens = cur.tokens;
   if (body.data.tokens !== undefined) {
@@ -65,7 +84,7 @@ designSystems.put("/:id", async (c) => {
 
 const ownedRow = async (c: { var: AppEnv["Variables"] }, id: string) => {
   if (!isUuid(id)) return null;
-  const [row] = await c.var.db.select().from(schema.designSystems).where(own(c.var.user.id, id)).limit(1);
+  const [row] = await c.var.db.select().from(schema.designSystems).where(ownLive(c.var.user.id, id)).limit(1);
   return row ?? null;
 };
 designSystems.get("/:id/versions", async (c) => {
@@ -96,12 +115,28 @@ designSystems.get("/:id/versions/:v", async (c) => {
   return c.json({ version: { ...row, tokens: normalizeTokens(row.tokens) } });
 });
 
+/** Soft delete: moves to Trash for 30 days. Existing presentations keep their snapshot and still render. */
 designSystems.delete("/:id", async (c) => {
   const id = c.req.param("id");
   if (!isUuid(id)) return c.json({ error: "Not found" }, 404);
-  // Presentations keep their own snapshot, so deleting a system never changes existing decks.
-  await c.var.db.delete(schema.designSystems).where(own(c.var.user.id, id));
-  return c.json({ ok: true });
+  const [ds] = await c.var.db.select().from(schema.designSystems).where(own(c.var.user.id, id)).limit(1);
+  if (!ds) return c.json({ error: "Not found" }, 404);
+  if (c.req.query("permanent") === "1") {
+    if (!ds.deletedAt) return c.json({ error: "Move it to Trash first." }, 409);
+    await purgeDesignSystem(c.var.db, ds.id);
+    return c.json({ ok: true, purged: true });
+  }
+  if (!ds.deletedAt) await c.var.db.update(schema.designSystems).set({ deletedAt: new Date() }).where(eq(schema.designSystems.id, ds.id));
+  return c.json({ ok: true, purgeAt: new Date((ds.deletedAt ?? new Date()).getTime() + TRASH_DAYS * 864e5) });
+});
+
+designSystems.post("/:id/restore", async (c) => {
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "Not found" }, 404);
+  const [ds] = await c.var.db.select().from(schema.designSystems).where(own(c.var.user.id, id)).limit(1);
+  if (!ds || !ds.deletedAt) return c.json({ error: "Not in Trash" }, 404);
+  const [row] = await c.var.db.update(schema.designSystems).set({ deletedAt: null, updatedAt: new Date() }).where(eq(schema.designSystems.id, ds.id)).returning();
+  return c.json({ designSystem: view(row!, c.var.user.id) });
 });
 
 /** Live preview of tokens on the sample deck (the editor posts unsaved tokens here). */
@@ -115,7 +150,7 @@ designSystems.post("/preview", async (c) => {
 designSystems.post("/:id/assets", async (c) => {
   const id = c.req.param("id");
   if (!isUuid(id)) return c.json({ error: "Not found" }, 404);
-  const [ds] = await c.var.db.select({ id: schema.designSystems.id }).from(schema.designSystems).where(own(c.var.user.id, id)).limit(1);
+  const [ds] = await c.var.db.select({ id: schema.designSystems.id }).from(schema.designSystems).where(ownLive(c.var.user.id, id)).limit(1);
   if (!ds) return c.json({ error: "Not found" }, 404);
   const form = await c.req.formData();
   const file = form.get("file");

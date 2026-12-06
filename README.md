@@ -57,10 +57,10 @@ included in published HTML.
 
 ```bash
 npm run mock:openai &      # in another terminal, with npm run dev running
-node scripts/e2e-accounts.mjs  # 94 checks: open registration, rate limits, roles, admin, impersonation read-only + expiry,
-                               # audit log, draft/public/password/trash, unlock cookie, slug redirects, OG meta,
+node scripts/e2e-accounts.mjs  # 115 checks: open registration, rate limits, roles, admin, impersonation read-only + expiry,
+                               # audit log, draft/public/password/trash, owner-only delete, design-system trash, unlock cookie, slug redirects, OG meta,
                                # HTML upload + sandbox origin CSP, ingest preview/approve/promote, insight notes, convert
-node scripts/e2e-mcp.mjs   # 130 checks: MCP + OAuth 2.1 end to end with the official MCP SDK client (discovery, DCR, PKCE,
+node scripts/e2e-mcp.mjs   # 133 checks: MCP + OAuth 2.1 end to end with the official MCP SDK client (discovery, DCR, PKCE,
                            # consent, tools, strict schemas, drafts/versions, previews + expiry, scopes, revocation, refresh
                            # rotation/reuse, rate limits, impersonation block, least privilege, admin make-global, audit)
 node scripts/e2e-pt7.mjs   # 57 checks: per-user theme, duplicate, HTML/PDF export (incl. uploaded decks), always-dark public pages,
@@ -235,7 +235,7 @@ Unpublish removes the public object, so drafts are never reachable. Draft previe
   All of it lands in `audit_log` (Audit tab). Insights and global design systems have their own tabs.
 - **Status.** `draft` (owner only; others get 404), `public`, `password` (server-rendered unlock form, PBKDF2 hash,
   10 attempts per 15 min per IP+deck, signed `vp_{shortid}` cookie bound to `password_version`, so changing the
-  password logs everyone out), `deleted` (Trash for 30 days, restore as draft, purge on next list).
+  password logs everyone out), `deleted` (Trash for 30 days, restore as draft, purge on next list). Only the owner can move a deck to Trash or delete it forever (admins and other users get 404; impersonation is 403). Delete is in the presentation card/list kebab and the studio menu, hidden during “View as”.
 - **URLs.** `/p/{name}-{shortid}`; the 10-char short id is random and never changes. Renames store the old slug in
   `slug_redirects` (301). Any name with the right short id also redirects. Decks created before PT-6 keep their slug.
 - **Share previews.** `og:title`, `og:description`, `og:url`, `twitter:card=summary` injected into every `/p/` page
@@ -254,7 +254,7 @@ Unpublish removes the public object, so drafts are never reachable. Draft previe
   vocabulary, never text. A heuristic maps it to Vellum tokens; if the user has an AI token, the model names the
   system, adjusts tokens and writes rules (typography, layout, do/don't). The user previews (sample deck in the
   proposed tokens + the original) and approves. Saved systems are private; an admin can promote one to global
-  (read-only for others, usable for new decks).
+  (read-only for others, usable for new decks). The owner can move a system to Trash for 30 days (card/list kebab and the editor menu; hidden for non-owners, global templates, and during “View as”). Existing decks keep their snapshot and still render. Deleted systems disappear from pickers, lists, the admin list, and MCP. A promoted Vellum template copy is independent and stays. Permanent delete is only from Trash; leftover trash is purged after 30 days. There is no MCP delete tool.
 - **Insight notes.** Every ingest by any user writes `insight_notes` (summary, strengths, components, layout
   patterns, palette, fonts, quality score): design patterns only.
 
@@ -349,7 +349,7 @@ Each user can build and refine **their own** design systems from an MCP client, 
 - **Tokens:** opaque, only `sha256` stored. Access 1 h (`vlm_at_…`), refresh 30 days with rotation and reuse detection (`vlm_rt_…`), personal access tokens (`vlm_pat_…`, 7/30/90/365 days, shown once) from Settings › MCP (`/settings/mcp`). Scopes: `design_systems:read`, `design_systems:write`. Revoking a grant kills its tokens. Disabled users' tokens stop working.
 - **Least privilege:** every tool filters `user_id = token user AND vellum_owned = false`. No admin powers via MCP (admins only see their own systems there).
 - **Tools:** `get_guidelines`, `list_design_systems`, `get_design_system`, `list_versions`, `create_design_system`, `update_design_system`, `validate_design_system`, `preview_design_system`, `list_insights` (anonymised aggregates), `search`, `fetch`. Read tools carry `readOnlyHint: true`. Resources `vellum://guidelines[/topic]`, prompt `build_design_system`. Guidelines come from `src/shared/guidelines.ts` (registries + curated text, never internal prompts).
-- **Schemas & limits:** strict zod schemas (`src/shared/dsSchema.ts`) → JSON Schema with `additionalProperties: false`; hex colors, enums and numeric ranges only; logo URLs can't be set; fonts mapped to installed families (`closestFont`, reported in `notes`); rules lists ≤ 12 × 240 chars, ≤ 20 components; 64 KB body; ≤ 100 design systems per user.
+- **Schemas & limits:** strict zod schemas (`src/shared/dsSchema.ts`) → JSON Schema with `additionalProperties: false`; hex colors, enums and numeric ranges only; logo URLs can't be set; fonts mapped to installed families (`closestFont`, reported in `notes`); rules lists ≤ 12 × 240 chars, ≤ 20 components; 64 KB body; ≤ 100 live design systems per user. Deleted systems are hidden from list/get/search. There is no delete tool.
 - **Versions:** `design_system_versions` keeps every version (backfilled v1 for existing rows). The `design_systems` row is always the **active** version. MCP create → v1 active; MCP update → new **draft** version (built on the newest) that decks don't use until the owner activates it in the editor (Activate / Discard / Preview / Restore any version). App saves create active versions.
 - **Previews:** `/preview/ds/:id/:exp/:sig` (HMAC with `deriveKey(APP_ENCRYPTION_KEY, "vellum-mcp-preview-v1")` over id + owner + expiry, 30 minutes). Always shows the newest version, `?compare=1` puts it next to the previous one (the active version while a draft is pending). Wrapper has no scripts; slides render in `sandbox="allow-scripts"` frames served with `CSP: sandbox allow-scripts`.
 - **Rate limits (per token):** 120 requests/min (HTTP 429 + Retry-After), 30 writes/min, 20 previews/10 min; token endpoint 60/min per IP, registration 20/h per IP.

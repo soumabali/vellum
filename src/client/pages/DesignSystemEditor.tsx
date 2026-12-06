@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
-import { Icon, useConfirm } from "../ui";
+import { useAuth } from "../App";
+import { ActionMenu, Icon, useConfirm } from "../ui";
 import fonts from "../../shared/fonts.generated.json";
 import motion from "../../shared/registry/motion.json";
 
@@ -15,6 +16,8 @@ function set(obj: T, path: string, value: unknown): T {
 
 export function DesignSystemEditor() {
   const { ask, node: confirmNode } = useConfirm();
+  const { state } = useAuth();
+  const viewingAs = !!state.impersonation;
   const { id } = useParams();
   const nav = useNavigate();
   const [ds, setDs] = useState<any>(null);
@@ -66,7 +69,12 @@ export function DesignSystemEditor() {
   };
   const sourceLabel = (v: any) => ({ backfill: "Before history", create: "Created", app: "Edited in Vellum", mcp: `From ${v.createdBy || "a connected app"}`, restore: v.note || "Restored", ingest: "From HTML import", template: "Vellum template copy" } as Record<string, string>)[v.source] ?? v.source;
   const rules = viewing ? viewing.rules : ds.rules;
-  const remove = async () => { if (await ask({ title: "Delete this design system?", body: "Existing presentations keep their snapshot.", confirmLabel: "Delete", danger: true })) { await api(`/design-systems/${id}`, { method: "DELETE" }); nav("/design-systems"); } };
+  const canDelete = ds?.owned !== false && !viewingAs;
+  const remove = async () => {
+    if (!(await ask({ title: "Delete this design system?", body: <>“{ds.name}” moves to the Trash for 30 days. Existing presentations keep their snapshot and still render. It is deleted for good after 30 days.</>, confirmLabel: "Delete", danger: true }))) return;
+    await api(`/design-systems/${id}`, { method: "DELETE" });
+    nav("/design-systems");
+  };
   const upload = async (kind: "logo_light" | "logo_dark", file: File) => {
     const form = new FormData(); form.append("file", file); form.append("kind", kind);
     try { const r = await api(`/design-systems/${id}/assets`, { form }); up(kind === "logo_light" ? "logo.lightUrl" : "logo.darkUrl", r.url); }
@@ -93,7 +101,9 @@ export function DesignSystemEditor() {
   return (
     <div className="editor">
       <div className="editor-form">
-        <div className="row between"><button className="ghost small" onClick={() => nav("/design-systems")}><Icon name="arrow-left" size={16} />Design systems</button><span className="muted small" role="status">{msg}</span></div>
+        <div className="row between"><button className="ghost small" onClick={() => nav("/design-systems")}><Icon name="arrow-left" size={16} />Design systems</button>
+          <div className="row">{canDelete && <ActionMenu label={`Actions for ${ds.name}`} items={[{ label: "Delete", icon: "trash-2", danger: true, onClick: remove }]} />}
+            <span className="muted small" role="status">{msg}</span></div></div>
         {(ds.origin === "mcp" || ds.templateUsedAt || ds.vellumOwned) && <div className="row">
           {ds.origin === "mcp" && <span className="pill"><Icon name="plug" size={12} />Made with a connected app</span>}
           {ds.templateUsedAt && <span className="pill accent" title="A Vellum admin copied this design system as a template for everyone. Your edits don't change that copy."><Icon name="sparkles" size={12} />Used as a Vellum template</span>}
@@ -162,7 +172,8 @@ export function DesignSystemEditor() {
         </fieldset>
         {viewing ? null : ds.owned === false
           ? <div className="notice sticky-actions">Global design system (read-only). Use it for new presentations; changes here are not saved.</div>
-          : <div className="row between sticky-actions"><button className="danger ghost" onClick={remove}>Delete</button><button className="primary" onClick={save} disabled={!dirty}>{dirty ? "Save design system" : "Saved"}</button></div>}
+          : <div className="row between sticky-actions">{canDelete ? <button className="danger ghost" onClick={remove}>Delete</button> : <span />}
+            {!viewingAs && <button className="primary" onClick={save} disabled={!dirty}>{dirty ? "Save design system" : "Saved"}</button>}</div>}
         {(["typography", "layout", "do", "dont", "voice"] as const).some((k) => Array.isArray(rules?.[k]) && rules[k].length > 0) || (Array.isArray(rules?.components) && rules.components.length > 0) ? (
           <details className="rules-box"><summary>Rules & components</summary>
             {(["typography", "layout", "do", "dont", "voice"] as const).map((k) => Array.isArray(rules[k]) && rules[k].length > 0 && <div key={k}><h4>{{ typography: "Typography", layout: "Layout", do: "Do", dont: "Don't", voice: "Voice" }[k]}</h4><ul>{rules[k].map((r: string, i: number) => <li key={i}>{r}</li>)}</ul></div>)}

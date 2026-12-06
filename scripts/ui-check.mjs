@@ -123,11 +123,11 @@ try {
   const clickMenu = (label) => b.ev(`(()=>{const m=document.querySelector('.studio-top [aria-label="More actions"]');m.click();return 1})()`).then(() => wait(200));
   await clickMenu();
   const items = await b.ev(`[...document.querySelectorAll('.menu [role=menuitem]')].filter(x=>x.offsetParent!==null).map(x=>x.textContent.trim())`);
-  check("studio menu has Duplicate, Export HTML and Export PDF", ["Duplicate", "Export HTML (works offline)", "Export PDF (opens print view)"].every((x) => items.includes(x)), items.join("|"));
+  check("studio menu has Duplicate, Export HTML, Export PDF and Delete", ["Duplicate", "Export HTML (works offline)", "Export PDF (opens print view)", "Delete"].every((x) => items.includes(x)), items.join("|"));
   await b.key("Escape"); await wait(200);
   check("Escape closes the menu and returns focus to its button", await b.ev(`!document.querySelector(".menu") && document.activeElement?.getAttribute("aria-label")==="More actions"`));
   await clickMenu();
-  await b.ev(`[...document.querySelectorAll('.menu [role=menuitem]')].find(x=>x.textContent.includes("Move to Trash")).click();1`); await wait(400);
+  await b.ev(`[...document.querySelectorAll('.menu [role=menuitem]')].find(x=>x.textContent.trim()==="Delete").click();1`); await wait(400);
   check("Move to Trash asks with the kit dialog (no native confirm)", await b.ev(`!!document.querySelector("dialog.dialog[open]") && /Move to Trash\?/.test(document.querySelector("dialog[open]").textContent) && window.__native===0`));
   check("Cancel is focused first in the confirm dialog", await b.ev(`document.activeElement?.textContent.trim()==="Cancel"`));
   await b.key("Escape"); await wait(300);
@@ -175,8 +175,16 @@ try {
   await b.go("/", 2200);
   await b.ev(`document.querySelector(".deck-menu > button").click();1`); await wait(300);
   const card = await b.ev(`[...document.querySelectorAll(".deck-menu .menu [role=menuitem]")].map(x=>x.textContent.trim())`);
-  check("dashboard card menu offers Duplicate and Export", card.includes("Duplicate") && card.some((x) => /Export HTML/.test(x)), card.join("|"));
+  check("dashboard card menu offers Duplicate, Export and Delete", card.includes("Duplicate") && card.some((x) => /Export HTML/.test(x)) && card.includes("Delete"), card.join("|"));
   await b.key("Escape");
+  await b.go("/design-systems", 1800);
+  await b.ev(`window.__native=0;window.confirm=()=>{window.__native++;return true};1`);
+  await b.ev(`document.querySelector(".deck-wrap .deck-menu > button")?.click();1`); await wait(300);
+  const dsMenu = await b.ev(`[...document.querySelectorAll(".deck-menu .menu [role=menuitem]")].filter(x=>x.offsetParent!==null).map(x=>x.textContent.trim())`);
+  check("design system card menu offers Delete to the owner", dsMenu.includes("Delete"), (dsMenu || []).join("|"));
+  await b.ev(`[...document.querySelectorAll('.deck-menu .menu [role=menuitem]')].filter(x=>x.offsetParent!==null).find(x=>x.textContent.trim()==="Delete")?.click();1`); await wait(600);
+  check("design system Delete asks with the kit dialog (no native confirm)", await b.ev(`!!document.querySelector("dialog.dialog[open]") && /Delete this design system\?/.test(document.querySelector("dialog[open]")?.textContent ?? "") && window.__native===0`));
+  await b.key("Escape"); await wait(200);
   const dupId = await b.ev(`fetch("/api/presentations/${DECK}/duplicate",{method:"POST"}).then(r=>r.json()).then(j=>j.presentation.id)`);
   const dupSlug = await b.ev(`fetch("/api/presentations/${dupId}/status",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({status:"password",password:"open-sesame-1"})}).then(r=>r.json()).then(j=>j.presentation.slug)`);
 
