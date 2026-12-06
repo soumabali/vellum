@@ -19,7 +19,7 @@
     "keygen": "node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"",
     "deploy": "vite build && wrangler deploy",
     "test:unit": "tsx scripts/unit.mts",
-    "test:e2e": "node scripts/e2e.mjs && node scripts/e2e-accounts.mjs && node scripts/e2e-pt7.mjs && node scripts/e2e-prompt.mjs",
+    "test:e2e": "node scripts/e2e.mjs && node scripts/e2e-accounts.mjs && node scripts/e2e-pt7.mjs && node scripts/e2e-prompt.mjs && node scripts/e2e-pt13.mjs",
     "dev:content": "node scripts/content-dev.mjs"
   },
   "dependencies": {

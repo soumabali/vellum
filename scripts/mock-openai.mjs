@@ -186,6 +186,42 @@ function plan(body) {
     const f = JSON.parse(files)[0];
     return { tool: { name: "read_file", arguments: JSON.stringify({ file_id: f.id, offset: 0, length: 4000 }) } };
   }
+  // PT-13: a 13-slide deck shaped like the reviewed production deck (aurora/gradient/dots/accent backgrounds, two split
+  // comparisons, accent-filled cards, a 6-card grid). Its design is decided here, i.e. it ignores design-system rules.
+  if (/transformation deck/i.test(request)) {
+    const fx = JSON.parse(readFileSync(new URL("./fixtures/transformation-13.json", import.meta.url), "utf8"));
+    const existing = JSON.parse((userText.match(/<deck_outline>(.*?)<\/deck_outline>/) ?? [, "[]"])[1] === "(empty deck)" ? "[]" : (userText.match(/<deck_outline>(.*?)<\/deck_outline>/) ?? [, "[]"])[1]);
+    const ops = [{ op: "set_title", title: fx.title }, ...(Array.isArray(existing) ? existing : []).map((s) => ({ op: "remove_slide", id: s.id }))];
+    let after = null;
+    for (const slide of fx.slides) { ops.push({ op: "add_slide", after, slide }); after = slide.id; }
+    return { json: { reply: "Drafted the 13-slide transformation deck.", ops } };
+  }
+  // PT-13: "Fix these" from the studio design check: deterministic fixes for the slides the report names.
+  const report = (userText.match(/<consistency_report>([\s\S]*?)<\/consistency_report>/) ?? [])[1];
+  if (report) {
+    const focusR = JSON.parse((userText.match(/<focus_slides>(.*?)<\/focus_slides>/) ?? [, "[]"])[1]);
+    const ops = [];
+    let comparisons = 0;
+    for (const s of focusR) {
+      const set = {};
+      if (["aurora", "gradient", "dots", "grid", "accent"].includes(s.background)) set.background = "default";
+      if (s.layout === "comparison" && comparisons++ > 0) {
+        ops.push({ op: "replace_slide", id: s.id, slide: { id: s.id, layout: "freeform", arrange: "split", blocks: [
+          { type: "heading", text: s.title ?? "From today to target", size: "3xl" },
+          { type: "diagram", variant: "beforeafter", items: [{ label: "From", text: s.comparison.left.title, detail: s.comparison.left.points.slice(0, 3).join(" · ") }, { label: "To", text: s.comparison.right.title, detail: s.comparison.right.points.slice(0, 3).join(" · ") }] },
+        ] } });
+        continue;
+      }
+      if (s.blocks) {
+        const cards = s.blocks.filter((b) => b.type === "card");
+        let blocks = s.blocks.map((b) => (b.type === "card" && b.variant === "solid" && b.tone === "accent" ? { ...b, variant: "outline" } : b));
+        if (cards.length >= 6) blocks = [blocks.find((b) => b.type === "heading") ?? { type: "heading", text: "Overview" }, { type: "list", variant: "icons", items: cards.slice(0, 6).map((c) => ({ text: c.blocks?.find((k) => k.type === "heading")?.text ?? "Item", detail: c.blocks?.find((k) => k.type === "text")?.text })) }].map(({ col, row, w, h, ...b }) => b);
+        if (JSON.stringify(blocks) !== JSON.stringify(s.blocks)) { set.blocks = blocks; if (cards.length >= 6) set.arrange = "split"; }
+      }
+      if (Object.keys(set).length) ops.push({ op: "update_slide", id: s.id, set });
+    }
+    return { json: { reply: `Fixed ${ops.length} slide${ops.length === 1 ? "" : "s"} from the design check.`, ops } };
+  }
   if (empty) return { json: { reply: "I drafted an 8-slide seed pitch: problem, traction stats, revenue chart, model, use of funds, roadmap and a closing ask. Figures come from your brief.", ops: deck("Kopi Kintamani: Seed Pitch") } };
   const focusAll = JSON.parse((userText.match(/<focus_slides>(.*?)<\/focus_slides>/) ?? [, "[]"])[1]);
   const retryMsg = [...msgs].reverse().find((m) => m.role === "user" && /Everything else in your answer was applied/.test(textOf(m)));
@@ -218,10 +254,13 @@ function plan(body) {
   return { json: { reply: ops.length ? `Done: ${ops.map((o) => o.op).join(", ")}.` : "Nothing to change.", ops } };
 }
 
+// Recent model requests (local mock only) so e2e tests can assert what Vellum sent, e.g. the <design_system> rules.
+const recentRequests = [];
 const server = http.createServer(async (req, res) => {
   let raw = "";
   for await (const chunk of req) raw += chunk;
   const send = (status, obj) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
+  if (req.url === "/__requests") return send(200, { requests: recentRequests.slice(-20) });
   if ((req.headers.authorization ?? "") !== `Bearer ${TOKEN}`) return send(401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error" } });
   const body = JSON.parse(raw || "{}");
   if (body.model === "does-not-exist") return send(404, { error: { message: `The model ${body.model} does not exist` } });
@@ -232,6 +271,8 @@ const server = http.createServer(async (req, res) => {
   const cached = hash === lastPrefixHash ? Math.floor(sysText.length / 4) : 0;
   lastPrefixHash = hash;
   const inTok = Math.ceil(raw.length / 4);
+  recentRequests.push({ at: Date.now(), messages: msgs.map((m) => ({ role: m.role, text: typeof m.content === "string" ? m.content : (m.content ?? []).map((x) => x.text ?? "").join("") })) });
+  if (recentRequests.length > 50) recentRequests.shift();
   const p = plan(body);
   const containsHtml = /<!doctype html|<section class="slide/i.test(raw);
   console.log(`[mock] ${req.url} model=${body.model} bytes=${raw.length} ~${inTok} tok prefix=${hash}${cached ? " (same prefix -> cache hit)" : ""} tools=${(body.tools ?? []).map((t) => t.function?.name ?? t.name).join(",") || "-"} format=${body.response_format?.type ?? body.text?.format?.type ?? "-"} html_in_request=${containsHtml} -> ${p.tool ? "tool:" + p.tool.name : p.json ? `${p.json.ops?.length ?? 0} ops` : "text"}`);

@@ -1,6 +1,7 @@
 import { outline, type PresentationDocument } from "../../shared/document";
 import type { DesignTokens } from "../../shared/tokens";
 import type { Msg, Part } from "./adapter";
+import { designSystemContext, DESIGN_CONTEXT_MAX_CHARS, type DesignContextInput } from "../../shared/designUsage";
 
 export const RECENT_TURNS = 6; // messages kept verbatim; older ones are folded into the running summary
 
@@ -15,6 +16,10 @@ export interface ContextInput {
   userText: string;
   imageUrls?: string[];
   softInputLimit: number;
+  /** The deck's design system (rules + snapshot tokens). Its context outranks older turns and extra focus slides. */
+  design?: DesignContextInput | null;
+  /** Deterministic consistency report to fix (only when the user asked to fix it). */
+  consistency?: string;
 }
 
 const estTokens = (s: string) => Math.ceil(s.length / 3.6);
@@ -60,14 +65,17 @@ export function buildMessages(input: ContextInput): { messages: Msg[]; focusIds:
   const { doc, tokens } = input;
   let focus = focusSlides(doc, input.activeSlideIds, input.userText);
   let recent = input.recent.slice(-RECENT_TURNS);
+  let designCap = DESIGN_CONTEXT_MAX_CHARS;
 
   const build = () => {
+    const design = input.design ? designSystemContext(input.design, designCap) : "";
     const state = [
       `<design_tokens>${JSON.stringify(tokens)}</design_tokens>`,
       `<deck_title>${doc.title}</deck_title>`,
       `<deck_outline>${doc.slides.length ? JSON.stringify(outline(doc)) : "(empty deck)"}</deck_outline>`,
       focus.length ? `<focus_slides>${JSON.stringify(focus)}</focus_slides>` : "",
       input.files.length ? `<attached_files>${JSON.stringify(input.files.map((f) => ({ id: f.id, name: f.name, type: f.mime, chars: f.charCount })))}</attached_files>` : "",
+      input.consistency ?? "",
     ].filter(Boolean).join("\n");
     const hint = wantsRedesignAll(input.userText) && doc.slides.length
       ? `\n<hint>Whole-deck redesign: return one replace_slide for each of the ${doc.slides.length} slides (ids ${doc.slides.map((s) => s.id).join(", ")}), keep all content and facts, change the design noticeably and vary layouts. Give most slides a visual element (diagram, meter, chart, stat, icon cards, steps) and turn qualitative lists into visuals (forces -> pressure diagram, from/to -> beforeafter, process -> flow, parallel points -> icon cards). Prefer freeform with arrange (hero|split|cards|bento) and no col/row/w/h so slides are balanced by construction. Keep text within limits.</hint>`
@@ -75,6 +83,8 @@ export function buildMessages(input: ContextInput): { messages: Msg[]; focusIds:
     const userParts: Part[] = [{ type: "text", text: `${state}\n\n<request>${input.userText}</request>${hint}` }];
     for (const url of input.imageUrls ?? []) userParts.push({ type: "image", url });
     const messages: Msg[] = [{ role: "system", content: input.systemPrefix }];
+    // Stable per deck, so it sits right after the cached prefix.
+    if (design) messages.push({ role: "system", content: design });
     if (input.summary) messages.push({ role: "system", content: `<conversation_summary>${input.summary}</conversation_summary>` });
     for (const m of recent) messages.push({ role: m.role, content: m.content });
     messages.push({ role: "user", content: userParts });
@@ -83,10 +93,12 @@ export function buildMessages(input: ContextInput): { messages: Msg[]; focusIds:
 
   let messages = build();
   let est = estTokens(JSON.stringify(messages));
-  // Stay well under the soft limit (gpt-6-luna bills input >272K at 2x): shed focus slides, then turns.
-  while (est > input.softInputLimit && (focus.length > 1 || recent.length > 0)) {
+  // Stay well under the soft limit (gpt-6-luna bills input >272K at 2x): shed focus slides, then turns,
+  // and only then shorten the design-system rules.
+  while (est > input.softInputLimit && (focus.length > 1 || recent.length > 0 || (input.design && designCap > 1500))) {
     if (focus.length > 1) focus = focus.slice(0, Math.ceil(focus.length / 2));
-    else recent = recent.slice(1);
+    else if (recent.length > 0) recent = recent.slice(1);
+    else designCap = 1500;
     messages = build();
     est = estTokens(JSON.stringify(messages));
   }

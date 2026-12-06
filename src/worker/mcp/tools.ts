@@ -9,6 +9,8 @@ import { applyRulesPatch, applyTokensPatch, DescriptionSchema, NameSchema, Rules
 import { GUIDELINE_TOPICS, guidelines } from "../../shared/guidelines";
 import { addVersion, getVersion, latestVersion, listVersions, recordCreate } from "../services/dsVersions";
 import { compareTargets, previewUrl, PREVIEW_TTL } from "./preview";
+import { checkDeck, describeUsage } from "../../shared/designUsage";
+import { demoDocument } from "../../shared/demo";
 import type { BearerAuth, Scope } from "./oauth";
 
 export type ToolCtx = { c: Context<AppEnv>; auth: BearerAuth; origin: string };
@@ -112,7 +114,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "update_design_system", title: "Update a design system (saves a draft)", scope: "design_systems:write", write: true, readOnly: false,
-    description: "Applies a partial patch to one of the user's design systems and saves it as a new DRAFT version (built on the newest version). Decks keep using the active version until the user activates the draft in Vellum. tokens: only the fields you send change (arrays like colors.chart are replaced whole). rules: each list you send replaces that list; send [] to clear. Returns the new version, changed paths, font-mapping notes and validation.",
+    description: "Applies a partial patch to one of the user's design systems and saves it as a new DRAFT version (built on the newest version). Decks keep using the active version until the user activates the draft in Vellum. tokens: only the fields you send change (arrays like colors.chart are replaced whole; tokens.usage and tokens.presets are replaced whole, null removes them). rules: each list you send replaces that list; send [] to clear. Returns the new version, changed paths, font-mapping notes and validation.",
     input: z.object({
       id: uuid,
       name: NameSchema.optional(), description: DescriptionSchema.optional(),
@@ -129,14 +131,14 @@ export const TOOLS: Tool[] = [
       const rules = applyRulesPatch(base.rules, a.rules);
       const data = { name: a.name ?? base.name, description: a.description ?? base.description, tokens, rules };
       const r = await addVersion(db, ds, data, { source: "mcp", activate: false, createdBy: ctx.auth.clientName, note: a.note });
-      const changed = [...Object.entries(a.tokens ?? {}).flatMap(([k, v]) => Object.keys(v ?? {}).map((f) => `tokens.${k}.${f}`)), ...Object.keys(a.rules ?? {}).map((k) => `rules.${k}`), ...(a.name ? ["name"] : []), ...(a.description !== undefined ? ["description"] : [])];
+      const changed = [...Object.entries(a.tokens ?? {}).flatMap(([k, v]) => (v === null ? [`tokens.${k} (removed)`] : Object.keys(v ?? {}).map((f) => `tokens.${k}.${f}`))), ...Object.keys(a.rules ?? {}).map((k) => `rules.${k}`), ...(a.name ? ["name"] : []), ...(a.description !== undefined ? ["description"] : [])];
       return ok({ id: ds.id, version: r.version.version, status: "draft", basedOn: base.version, activeVersion: ds.activeVersion, changed, notes, validation: validateDesignSystem(data),
         next: "Share preview_design_system with compare_with_previous=true; the user activates the draft in Vellum › Design systems." });
     },
   },
   {
     name: "validate_design_system", title: "Validate a design system", scope: "design_systems:read", write: false, readOnly: true,
-    description: "Checks contrast (WCAG ratios for text, muted text, accent, chart colors) and completeness (description, rules, components) and returns a score, the ratios and issues with the exact token to fix. Pass id (newest version, or version) to check a saved design system, or tokens to check a candidate patch on top of a preset before saving.",
+    description: "Checks contrast (WCAG ratios for text, muted text, accent, chart colors), chart palette problems (a series equal or close to the text/background color, duplicates, fewer than 6 colors so c6 repeats c1), contradictions in usage/presets, and completeness (description, rules, components) and returns a score, the ratios and issues with the exact token to fix. Pass id (newest version, or version) to check a saved design system, or tokens to check a candidate patch on top of a preset before saving.",
     input: z.object({
       id: uuid.optional(), version: z.number().int().min(1).optional(),
       tokens: TokensPatchSchema.optional().describe("Candidate token patch (when no id), applied on base_preset"),
@@ -163,7 +165,11 @@ export const TOOLS: Tool[] = [
       const ds = await ownDs(ctx, a.id);
       const { latest, previous } = await compareTargets(ctx.c.var.db, ds);
       const { url, expiresAt } = await previewUrl(ctx.c.env, ctx.origin, ds, a.compare_with_previous && previous != null);
-      return ok({ url, expiresAt: expiresAt.toISOString(), latestVersion: latest, latestStatus: statusOf(ds, latest), previousVersion: previous, comparing: a.compare_with_previous && previous != null },
+      const latestRow = await getVersion(ctx.c.var.db, ds, latest);
+      const t = normalizeTokens(latestRow?.tokens);
+      const sample = checkDeck(demoDocument(ds.name.slice(0, 40)), t);
+      const consistency = { note: "Deterministic consistency check of the sample deck rendered with this version (usage limits and presets applied).", warnings: sample.warnings, infos: sample.infos, issues: sample.issues.slice(0, 10), enforced: describeUsage(t) };
+      return ok({ url, expiresAt: expiresAt.toISOString(), latestVersion: latest, latestStatus: statusOf(ds, latest), previousVersion: previous, comparing: a.compare_with_previous && previous != null, consistency },
         `Preview (expires ${expiresAt.toISOString()}): ${url}\nShows version ${latest} (${statusOf(ds, latest)})${a.compare_with_previous && previous != null ? ` next to version ${previous}` : ""}.`);
     },
   },

@@ -214,6 +214,38 @@ check("tampered signature → 404", r.status === 404);
   check("validly signed fresh link works (signing scheme matches)", (await fetch(`${BASE}/preview/ds/${dsId}/${future}/${sig2}`)).status === 200);
 }
 
+// PT-13: usage limits + component presets authored over MCP
+{
+  let x = await client.callTool({ name: "get_guidelines", arguments: { topic: "usage" } });
+  const gtext = x.content?.[0]?.text ?? JSON.stringify(x.structuredContent ?? {});
+  check("pt13: get_guidelines topic usage documents usage + presets", !x.isError && /backgroundLimits/.test(gtext) && /presets/.test(gtext), gtext.slice(0, 200));
+  x = await client.callTool({ name: "validate_design_system", arguments: { tokens: { colors: { text: "#F4F6F3", background: "#171C22", surface: "#242E3B", accent: "#10AF13", chart: ["#10AF13", "#FFDE59", "#68A7D8", "#F4F6F3", "#E58B70"] } } } });
+  const iss = x.structuredContent?.issues ?? [];
+  check("pt13: validate warns: chart color equals text, and 5 colors wrap (c6 = c1); still ok", x.structuredContent?.ok === true && iss.some((i) => i.level === "warning" && /text/.test(i.message) && i.path.startsWith("colors.chart")) && iss.some((i) => /c6 = c1/.test(i.message)), JSON.stringify(iss).slice(0, 400));
+  x = await client.callTool({ name: "create_design_system", arguments: { name: "Limits Co", description: "Calm brand with background limits.", base_preset: "Paper Studio",
+    tokens: { usage: { backgrounds: ["default", "surface", "inverse"], backgroundLimits: { inverse: 1 }, blockedCardFills: ["accent"], maxAccentFills: 1 }, presets: { comparison: { variant: "cards" }, callout: { variant: "outline", tone: "accent" } } } } });
+  const lid = x.structuredContent?.id;
+  check("pt13: create_design_system accepts usage + presets", !x.isError && !!lid, JSON.stringify(x).slice(0, 300));
+  let lrow = (await sql`select tokens from design_systems where id = ${lid}`)[0];
+  check("pt13: usage + presets stored on v1", lrow?.tokens?.usage?.backgrounds?.join() === "default,surface,inverse" && lrow.tokens.presets?.comparison?.variant === "cards");
+  x = await client.callTool({ name: "update_design_system", arguments: { id: lid, tokens: { usage: { backgrounds: ["default", "surface"] } } } });
+  check("pt13: update with usage creates a draft and replaces usage whole", !x.isError && x.structuredContent.status === "draft" && x.structuredContent.changed.some((c) => c.startsWith("tokens.usage")), JSON.stringify(x.structuredContent).slice(0, 300));
+  const v2 = (await sql`select tokens from design_system_versions where design_system_id = ${lid} and version = 2`)[0];
+  check("pt13: replaced whole (old limits gone in the draft)", v2.tokens.usage.backgrounds.join() === "default,surface" && !v2.tokens.usage.backgroundLimits && !v2.tokens.usage.blockedCardFills);
+  lrow = (await sql`select tokens, active_version from design_systems where id = ${lid}`)[0];
+  check("pt13: active version unchanged by the MCP draft", lrow.active_version === 1 && lrow.tokens.usage.backgroundLimits?.inverse === 1);
+  x = await client.callTool({ name: "update_design_system", arguments: { id: lid, tokens: { usage: null } } });
+  check("pt13: usage null removes the section", !x.isError && x.structuredContent.changed.includes("tokens.usage (removed)"), JSON.stringify(x.structuredContent?.changed));
+  const v3r = (await sql`select tokens from design_system_versions where design_system_id = ${lid} order by version desc limit 1`)[0];
+  check("pt13: removed usage absent, presets kept", !v3r.tokens.usage && v3r.tokens.presets?.callout?.tone === "accent");
+  x = await client.callTool({ name: "update_design_system", arguments: { id: lid, tokens: { usage: { backgrounds: ["aurora2"] } } } });
+  check("pt13: invalid background id rejected", !!x.isError);
+  x = await client.callTool({ name: "preview_design_system", arguments: { id: lid } });
+  const cons = x.structuredContent?.consistency;
+  check("pt13: preview includes a read-only consistency report", !x.isError && cons && Array.isArray(cons.issues) && typeof cons.warnings === "number", JSON.stringify(x.structuredContent).slice(0, 300));
+  await sql`delete from design_systems where id = ${lid}`;
+}
+
 // insights, search, fetch, resources, prompts
 res = await client.callTool({ name: "list_insights", arguments: {} });
 const ins = JSON.stringify(res.structuredContent ?? {});

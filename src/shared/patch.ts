@@ -3,6 +3,7 @@ import { SlideSchema, SlideShape, DocumentSchema, type PresentationDocument, typ
 import { repairGeometry, repairSlide, simplifySlide } from "./freeform";
 import { arrangeBlocks, balanceBlocks } from "./compose";
 import { DesignTokensSchema, deepMerge, type DesignTokens } from "./tokens";
+import { enforceUsage } from "./designUsage";
 
 /**
  * What the model returns. It never writes HTML: it emits operations on the JSON document
@@ -204,6 +205,8 @@ export function applyPatch(doc: PresentationDocument, tokens: DesignTokens, ops:
         let nested: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(op.set)) {
           const parts = k.split(".");
+          // usage limits and component presets belong to the design system; the deck writer cannot loosen them.
+          if (parts[0] === "usage" || parts[0] === "presets") { notes.push(`set_tokens: ${k} is owned by the design system and was ignored`); continue; }
           let cur = nested;
           parts.forEach((p, idx) => {
             if (idx === parts.length - 1) cur[p] = v;
@@ -227,7 +230,10 @@ export function applyPatch(doc: PresentationDocument, tokens: DesignTokens, ops:
   if (!tokParsed.success) throw new PatchError(`set_tokens: ${formatIssues(tokParsed.error.issues as ZIssue[])}`);
   const docParsed = DocumentSchema.safeParse({ ...doc, title, slides });
   if (!docParsed.success) throw new PatchError(`document: ${formatIssues(docParsed.error.issues as ZIssue[])}`);
-  return { document: docParsed.data, tokens: tokParsed.data, notes, failures, applied };
+  // Design-system limits (allowed backgrounds, per-deck limits, blocked card fills) win over what the model sent.
+  const enforced = enforceUsage(docParsed.data, tokParsed.data);
+  notes.push(...enforced.notes);
+  return { document: enforced.doc, tokens: tokParsed.data, notes, failures, applied };
 }
 
 /**

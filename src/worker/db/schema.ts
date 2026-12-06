@@ -150,6 +150,9 @@ export const presentations = pgTable("presentations", {
   // Source system is informational only; the snapshot below is what renders.
   designSystemId: uuid("design_system_id").references(() => designSystems.id, { onDelete: "set null" }),
   designSnapshot: jsonb("design_snapshot").$type<Record<string, unknown>>().notNull(),
+  // Design system version the snapshot came from (rules for the AI are read from that version). Null on decks made
+  // before PT-13: inferred as the newest version created before the deck.
+  designVersion: integer("design_version"),
   title: text("title").notNull(),
   slug: text("slug").notNull(),
   status: presentationStatus("status").notNull().default("draft"),
@@ -228,6 +231,7 @@ export const presentationRevisions = pgTable("presentation_revisions", {
   revision: integer("revision").notNull(),
   document: jsonb("document").$type<Record<string, unknown>>().notNull(),
   designSnapshot: jsonb("design_snapshot").$type<Record<string, unknown>>().notNull(),
+  designVersion: integer("design_version"), // copy of presentations.design_version at this revision (undo restores it)
   source: text("source").notNull(), // create | ai | manual | restore
   label: text("label").notNull().default(""),
   patch: jsonb("patch").$type<unknown>(),

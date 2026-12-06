@@ -17,14 +17,17 @@ export async function getOwned(db: Db, userId: string, id: string, opts: { inclu
  * presentation to it. Undo/redo just moves the pointer; no model call involved.
  */
 export async function commitRevision(db: Db, p: { id: string; userId: string; revision: number }, doc: PresentationDocument, tokens: DesignTokens,
-  source: "create" | "ai" | "manual" | "restore", opts: { label?: string; patch?: unknown; messageId?: string } = {}) {
+  source: "create" | "ai" | "manual" | "restore", opts: { label?: string; patch?: unknown; messageId?: string; designVersion?: number | null } = {}) {
   const next = p.revision + 1;
   await db.delete(schema.presentationRevisions).where(and(eq(schema.presentationRevisions.presentationId, p.id), gt(schema.presentationRevisions.revision, p.revision)));
+  // design_version travels with every revision (copied from the deck unless this commit changes it) so undo restores it.
+  const designVersion = opts.designVersion !== undefined ? opts.designVersion
+    : sql<number | null>`(select ${schema.presentations.designVersion} from ${schema.presentations} where ${schema.presentations.id} = ${p.id})`;
   await db.insert(schema.presentationRevisions).values({
-    userId: p.userId, presentationId: p.id, revision: next, document: doc, designSnapshot: tokens, source,
+    userId: p.userId, presentationId: p.id, revision: next, document: doc, designSnapshot: tokens, source, designVersion,
     label: opts.label ?? "", patch: opts.patch ?? null, messageId: opts.messageId ?? null,
   });
-  await db.update(schema.presentations).set({ document: doc, designSnapshot: tokens, title: doc.title, revision: next, updatedAt: new Date() })
+  await db.update(schema.presentations).set({ document: doc, designSnapshot: tokens, title: doc.title, revision: next, updatedAt: new Date(), ...(opts.designVersion !== undefined ? { designVersion: opts.designVersion } : {}) })
     .where(and(eq(schema.presentations.id, p.id), eq(schema.presentations.userId, p.userId)));
   return next;
 }
@@ -34,7 +37,7 @@ export async function moveToRevision(db: Db, p: { id: string; userId: string }, 
     .where(and(eq(schema.presentationRevisions.presentationId, p.id), eq(schema.presentationRevisions.userId, p.userId), eq(schema.presentationRevisions.revision, revision))).limit(1);
   if (!r) return null;
   const doc = r.document as PresentationDocument;
-  await db.update(schema.presentations).set({ document: doc, designSnapshot: r.designSnapshot, title: doc.title, revision, updatedAt: new Date() })
+  await db.update(schema.presentations).set({ document: doc, designSnapshot: r.designSnapshot, designVersion: r.designVersion, title: doc.title, revision, updatedAt: new Date() })
     .where(and(eq(schema.presentations.id, p.id), eq(schema.presentations.userId, p.userId)));
   return r;
 }

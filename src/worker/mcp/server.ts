@@ -16,7 +16,7 @@ export const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "20
 const MAX_BODY = 64 * 1024;
 const LIMITS = { all: [120, 60], write: [30, 60], preview: [20, 600] } as const;
 
-export const INSTRUCTIONS = `Vellum MCP: build and refine the user's own Vellum presentation design systems (colors, fonts, layout, motion, rules, components). Start with get_guidelines, then list_design_systems. create_design_system makes a new one; update_design_system saves a DRAFT version the user activates in Vellum. Run validate_design_system and share preview_design_system links (30 min).
+export const INSTRUCTIONS = `Vellum MCP: build and refine the user's own Vellum presentation design systems (colors, fonts, layout, motion, rules, components). Start with get_guidelines, then list_design_systems. create_design_system makes a new one; update_design_system saves a DRAFT version the user activates in Vellum. Run validate_design_system and share preview_design_system links (30 min). Optional tokens.usage / tokens.presets make design rules enforceable (get_guidelines topic usage).
 Details: tokens are strict structured data (see get_guidelines topic "tokens"). Only installed fonts are used; others are mapped and reported in notes. Logos are uploaded in the Vellum app. You can only see and edit the signed-in user's own design systems. Admins of this Vellum instance can see all design systems.`;
 
 const RESOURCES = [
@@ -112,7 +112,7 @@ async function handle(c: Context<AppEnv>, auth: BearerAuth, m: Rpc) {
       if (p.name !== "build_design_system") return rpcError(m.id, -32602, "Unknown prompt");
       const brand = String(p.arguments?.brand ?? "").slice(0, 500);
       return result(m.id, { description: PROMPTS[0].description, messages: [{ role: "user", content: { type: "text", text:
-        `Build a Vellum design system for this brand: ${brand}\n\n1. Call get_guidelines (topics tokens, color, typography).\n2. Check list_design_systems for an existing one to update instead.\n3. Create it with create_design_system (or update_design_system), including 4-6 chart colors, typography rules, do/don't and 3-6 named components.\n4. Run validate_design_system and fix every error.\n5. Share a preview_design_system link and explain what to activate in Vellum.` } }] });
+        `Build a Vellum design system for this brand: ${brand}\n\n1. Call get_guidelines (topics tokens, color, typography).\n2. Check list_design_systems for an existing one to update instead.\n3. Create it with create_design_system (or update_design_system), including 6 distinct chart colors (never the text or background color), typography rules, do/don't and 3-6 named components. If the brand needs hard limits (allowed backgrounds, no accent-filled cards, one inverse slide per deck) or fixed component looks, add tokens.usage and tokens.presets (get_guidelines topic 'usage').\n4. Run validate_design_system and fix every error.\n5. Share a preview_design_system link and explain what to activate in Vellum.` } }] });
     }
     case "logging/setLevel": return result(m.id, {});
     default: return rpcError(m.id, -32601, `Method not found: ${m.method}`);

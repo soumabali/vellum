@@ -47,6 +47,8 @@ export function StudioPage() {
   const idxRef = useRef(0);
   const firstDone = useRef(false);
   const [drag, setDrag] = useState(false);
+  const [checkOpen, setCheckOpen] = useState(false);
+  const [applied, setApplied] = useState<{ version: number; previousVersion: number | null } | null>(null);
 
   const setText = (v: string | ((t: string) => string)) => setTextState((cur) => { const next = typeof v === "function" ? v(cur) : v; saveDraft(id!, next); return next; });
   const load = async () => { try { setData(await api<Data>(`/presentations/${id}`)); setLoadError(""); } catch (e) { setLoadError((e as Error).message); } };
@@ -91,7 +93,7 @@ export function StudioPage() {
     finally { setSaving(false); }
   };
 
-  async function send(override?: string) {
+  async function send(override?: string, opts: { fixConsistency?: boolean } = {}) {
     const msg = (override ?? text).trim();
     if (!msg || busy || !data) return;
     const tooLong = messageLengthError(msg);
@@ -104,7 +106,7 @@ export function StudioPage() {
     const sl: any[] = data.presentation.document.slides;
     const focusId = sl[Math.min(idxRef.current, Math.max(0, sl.length - 1))]?.id;
     try {
-      const r = await api(`/presentations/${id}/chat`, { body: { text: msg, activeSlideIds: scope === "slide" && focusId ? [focusId] : [], images } });
+      const r = await api(`/presentations/${id}/chat`, { body: { text: msg, activeSlideIds: scope === "slide" && focusId && !opts.fixConsistency ? [focusId] : [], images, ...(opts.fixConsistency ? { fixConsistency: true } : {}) } });
       setImages([]);
       setData(r);
     } catch (err) {
@@ -146,6 +148,23 @@ export function StudioPage() {
     setError(null);
     try { const r = await api(`/presentations/${id}/duplicate`, { method: "POST" }); nav(`/studio/${r.presentation.id}`); }
     catch (e) { flash((e as Error).message, "error"); }
+  };
+  const design = p.design ?? null;
+  const report = p.consistency ?? null;
+  const issues: any[] = report?.issues ?? [];
+  const applyLatest = async () => {
+    if (!design?.newer) return;
+    const ok = await ask({ title: `Apply design system v${design.activeVersion}?`, confirmLabel: `Apply v${design.activeVersion}`,
+      body: <>This deck uses <b>{design.name}</b> v{design.version}{design.inferred ? " (the version that was active when the deck was made)" : ""}. Applying v{design.activeVersion} updates its colors, fonts, design rules and limits. Slide content stays the same, and you can undo it.</> });
+    if (!ok) return;
+    const r = await act(() => api(`/presentations/${id}/apply-design`, { method: "POST" }), `Design system v${design.activeVersion} applied`);
+    if (r?.applied) setApplied({ version: r.applied.version, previousVersion: r.applied.previousVersion });
+  };
+  const undoApply = async () => { await act(() => api(`/presentations/${id}/undo`, { method: "POST" }), "Previous design restored"); setApplied(null); };
+  const fixIssues = () => {
+    const top = issues.slice(0, 8).map((i) => `- ${i.message}`).join("\n");
+    setCheckOpen(false); setMobile("chat");
+    send(`Fix these design check issues with the smallest changes, keeping all content:\n${top}`, { fixConsistency: true });
   };
   const canUndo = data.revisions.current > data.revisions.min;
   const canRedo = data.revisions.current < data.revisions.max;
@@ -204,6 +223,7 @@ export function StudioPage() {
       </header>
 
       {deleted && <div className="notice bar" role="status">This presentation is in the Trash. <button className="small" disabled={readOnly} onClick={() => act(() => api(`/presentations/${id}/restore`, { method: "POST" }), "Restored")}><Icon name="rotate-ccw" size={16} />Restore</button></div>}
+      {applied && <div className="notice bar" role="status">Design system v{applied.version} applied{applied.previousVersion ? ` (was v${applied.previousVersion})` : ""}. <button className="small" disabled={readOnly} onClick={undoApply}><Icon name="undo-2" size={16} />Undo</button><button className="small ghost" onClick={() => setApplied(null)}>Dismiss</button></div>}
       <nav className="mobile-tabs" role="tablist" aria-label="Studio panel">
         <button role="tab" aria-selected={mobile === "outline"} className={mobile === "outline" ? "ghost on" : "ghost"} onClick={() => setMobile("outline")}><Icon name="layout-list" size={16} />Outline</button>
         <button role="tab" aria-selected={mobile === "preview"} className={mobile === "preview" ? "ghost on" : "ghost"} onClick={() => setMobile("preview")}><Icon name="presentation" size={16} />Preview</button>
@@ -230,8 +250,25 @@ export function StudioPage() {
               </div>
             ) : <span className="muted small">{isHtml ? "Original upload · isolated content origin" : "No slides yet"}</span>}
             <div className="spacer" />
+            {design?.newer && !deleted && <button className="small ds-newer" disabled={readOnly} onClick={applyLatest} title={`${design.name}: this deck uses v${design.version}`}><Icon name="sparkles" size={14} />Design system v{design.activeVersion} available</button>}
+            {!isHtml && slides.length > 0 && report && <button className={`small ghost check-btn${report.warnings ? " warn" : ""}`} aria-expanded={checkOpen} aria-controls="design-check" onClick={() => setCheckOpen((v) => !v)} title="Deterministic design consistency check (no AI)">
+              <Icon name="list-checks" size={14} />Design check{issues.length ? <span className="count-badge">{report.warnings || issues.length}</span> : <Icon name="circle-check" size={14} />}</button>}
             <button className="icon sm ghost" onClick={fullscreen} aria-label="Full screen preview" title="Full screen"><Icon name="maximize" size={18} /></button>
           </div>
+          {checkOpen && report && (
+            <div className="check-panel" id="design-check" role="region" aria-label="Design check">
+              <div className="row between"><div><b>Design check</b><span className="muted small"> · {report.warnings} warning{report.warnings === 1 ? "" : "s"}, {report.infos} note{report.infos === 1 ? "" : "s"}{report.constrained ? " · measured against this deck's design-system limits" : " · Vellum defaults (the design system sets no limits)"}</span></div>
+                <button className="icon sm ghost" onClick={() => setCheckOpen(false)} aria-label="Close design check"><Icon name="x" size={16} /></button></div>
+              {issues.length === 0 ? <p className="muted small"><Icon name="circle-check" size={14} /> No consistency issues found.</p> : (
+                <ul className="check-list">{issues.map((i, k) => (
+                  <li key={k} className={i.level}>
+                    <Icon name={i.level === "warning" ? "triangle-alert" : "info"} size={16} />
+                    <div><p>{i.message}</p><p className="muted small">{i.fix}</p>
+                      <div className="row wrap">{i.slides.slice(0, 12).map((n: number) => <button key={n} className="chip-btn" onClick={() => goto(n - 1)} aria-label={`Go to slide ${n}`}>Slide {n}</button>)}</div></div>
+                  </li>))}</ul>)}
+              {issues.length > 0 && <div className="row end"><span className="muted small">Non-blocking. The AI gets these issues only when you ask it to fix them.</span>
+                <button className="small primary" disabled={busy || readOnly || deleted} onClick={fixIssues}><Icon name="wand-sparkles" size={14} />Fix these with AI</button></div>}
+            </div>)}
           <div className="stage-main">
             {isHtml ? (
               <>

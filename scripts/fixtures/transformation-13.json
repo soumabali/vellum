@@ -1,0 +1,978 @@
+{
+ "schema_version": 2,
+ "title": "Northwind Transformation Plan",
+ "slides": [
+  {
+   "id": "s-opening",
+   "blocks": [
+    {
+     "h": 1,
+     "w": 9,
+     "col": 1,
+     "row": 2,
+     "text": "Clear scope shared ownership faster delivery",
+     "type": "text",
+     "variant": "eyebrow"
+    },
+    {
+     "h": 2,
+     "w": 9,
+     "col": 1,
+     "row": 3,
+     "size": "4xl",
+     "text": "Steady quality *customer*",
+     "type": "heading"
+    },
+    {
+     "h": 2,
+     "w": 9,
+     "col": 1,
+     "row": 5,
+     "text": "Value team growth simple tools better focus open",
+     "type": "text",
+     "variant": "lead"
+    },
+    {
+     "h": 1,
+     "w": 9,
+     "col": 1,
+     "row": 7,
+     "icon": "arrow-up-right",
+     "text": "Feedback reliable systems",
+     "type": "badge"
+    }
+   ],
+   "layout": "freeform",
+   "arrange": "hero",
+   "density": "airy",
+   "background": "aurora"
+  },
+  {
+   "id": "s-landscape",
+   "blocks": [
+    {
+     "h": 2,
+     "w": 10,
+     "col": 1,
+     "row": 2,
+     "size": "3xl",
+     "text": "Measured progress learning loop bold *ideas*",
+     "type": "heading"
+    },
+    {
+     "h": 4,
+     "w": 4,
+     "col": 1,
+     "row": 4,
+     "type": "card",
+     "blocks": [
+      {
+       "icon": "robot",
+       "size": "l",
+       "type": "icon",
+       "variant": "chip"
+      },
+      {
+       "size": "l",
+       "text": "Careful review clear",
+       "type": "heading"
+      },
+      {
+       "text": "Scope shared ownership faster",
+       "type": "text",
+       "variant": "caption"
+      }
+     ]
+    },
+    {
+     "h": 4,
+     "w": 4,
+     "col": 5,
+     "row": 4,
+     "type": "card",
+     "blocks": [
+      {
+       "icon": "lightning",
+       "size": "l",
+       "type": "icon",
+       "variant": "chip"
+      },
+      {
+       "size": "l",
+       "text": "Delivery steady quality",
+       "type": "heading"
+      },
+      {
+       "text": "Customer value team growth simple tools better",
+       "type": "text",
+       "variant": "caption"
+      }
+     ]
+    },
+    {
+     "h": 4,
+     "w": 4,
+     "col": 9,
+     "row": 4,
+     "tone": "accent",
+     "type": "card",
+     "blocks": [
+      {
+       "icon": "briefcase",
+       "size": "l",
+       "type": "icon",
+       "variant": "chip"
+      },
+      {
+       "size": "l",
+       "text": "Focus open feedback",
+       "type": "heading"
+      },
+      {
+       "text": "Reliable systems measured progress learning loop bold ideas careful review",
+       "type": "text",
+       "variant": "caption"
+      }
+     ],
+     "variant": "solid"
+    }
+   ],
+   "layout": "freeform",
+   "arrange": "cards",
+   "background": "surface"
+  },
+  {
+   "id": "s-transform",
+   "title": "Clear scope shared ownership *faster*",
+   "layout": "comparison",
+   "eyebrow": "Delivery steady",
+   "variant": "split",
+   "background": "inverse",
+   "comparison": {
+    "left": {
+     "tone": "negative",
+     "title": "Quality customer",
+     "points": [
+      "Value team",
+      "Growth simple",
+      "Tools better focus",
+      "Open feedback",
+      "Reliable systems measured"
+     ]
+    },
+    "right": {
+     "tone": "positive",
+     "title": "Progress learning",
+     "points": [
+      "Loop bold",
+      "Ideas careful review",
+      "Clear scope",
+      "Shared ownership faster",
+      "Delivery steady quality"
+     ]
+    },
+    "verdict": "Customer value team growth simple tools better focus"
+   }
+  },
+  {
+   "id": "s-pillars",
+   "blocks": [
+    {
+     "h": 2,
+     "w": 10,
+     "col": 1,
+     "row": 1,
+     "size": "3xl",
+     "text": "Open feedback reliable systems measured *progress*",
+     "type": "heading"
+    },
+    {
+     "h": 5,
+     "w": 3,
+     "col": 1,
+     "row": 3,
+     "type": "card",
+     "blocks": [
+      {
+       "icon": "chart-bar",
+       "type": "icon",
+       "variant": "chip"
+      },
+      {
+       "size": "l",
+       "text": "Learning loop",
+       "type": "heading"
+      },
+      {
+       "text": "Bold ideas careful review clear scope shared ownership",
+       "type": "text",
+       "variant": "caption"
+      }
+     ]
+    },
+    {
+     "h": 5,
+     "w": 3,
+     "col": 4,
+     "row": 3,
+     "type": "card",
+     "blocks": [
+      {
+       "icon": "robot",
+       "type": "icon",
+       "variant": "chip"
+      },
+      {
+       "size": "l",
+       "text": "Faster delivery",
+       "type": "heading"
+      },
+      {
+       "text": "Steady quality customer value team growth simple tools better",
+       "type": "text",
+       "variant": "caption"
+      }
+     ]
+    },
+    {
+     "h": 5,
+     "w": 3,
+     "col": 7,
+     "row": 3,
+     "type": "card",
+     "blocks": [
+      {
+       "icon": "globe",
+       "type": "icon",
+       "variant": "chip"
+      },
+      {
+       "size": "l",
+       "text": "Focus open",
+       "type": "heading"
+      },
+      {
+       "text": "Feedback reliable systems measured progress learning",
+       "type": "text",
+       "variant": "caption"
+      }
+     ]
+    },
+    {
+     "h": 5,
+     "w": 3,
+     "col": 10,
+     "row": 3,
+     "tone": "accent",
+     "type": "card",
+     "blocks": [
+      {
+       "icon": "infinity",
+       "type": "icon",
+       "variant": "chip"
+      },
+      {
+       "size": "l",
+       "text": "Loop bold",
+       "type": "heading"
+      },
+      {
+       "text": "Ideas careful review clear scope shared ownership faster delivery steady",
+       "type": "text",
+       "variant": "caption"
+      }
+     ],
+     "variant": "solid"
+    }
+   ],
+   "layout": "freeform",
+   "arrange": "cards",
+   "background": "default"
+  },
+  {
+   "id": "s-role",
+   "notes": "Quality customer value team growth simple tools better focus",
+   "blocks": [
+    {
+     "h": 1,
+     "w": 6,
+     "col": 1,
+     "row": 3,
+     "text": "Open feedback reliable systems",
+     "type": "text",
+     "variant": "eyebrow"
+    },
+    {
+     "h": 2,
+     "w": 6,
+     "col": 1,
+     "row": 4,
+     "size": "3xl",
+     "text": "Measured progress learning loop *bold*",
+     "type": "heading"
+    },
+    {
+     "h": 2,
+     "w": 6,
+     "col": 1,
+     "row": 6,
+     "text": "Ideas careful review clear scope shared ownership",
+     "type": "text",
+     "variant": "lead"
+    },
+    {
+     "h": 6,
+     "w": 6,
+     "col": 7,
+     "row": 2,
+     "type": "diagram",
+     "items": [
+      {
+       "text": "Faster delivery",
+       "label": "Steady",
+       "detail": "Quality customer value team growth simple tools better focus open feedback reliable systems measured progress"
+      },
+      {
+       "text": "Learning loop bold",
+       "label": "Ideas",
+       "detail": "Careful review clear scope shared ownership faster delivery steady quality customer value team growth simple tools"
+      }
+     ],
+     "variant": "beforeafter"
+    }
+   ],
+   "layout": "freeform",
+   "arrange": "split",
+   "background": "surface"
+  },
+  {
+   "id": "s-capabilities",
+   "blocks": [
+    {
+     "h": 1,
+     "w": 6,
+     "col": 1,
+     "row": 3,
+     "text": "Better focus",
+     "type": "text",
+     "variant": "eyebrow"
+    },
+    {
+     "h": 2,
+     "w": 6,
+     "col": 1,
+     "row": 4,
+     "size": "3xl",
+     "text": "Open feedback reliable systems *measured*",
+     "type": "heading"
+    },
+    {
+     "h": 2,
+     "w": 6,
+     "col": 1,
+     "row": 6,
+     "text": "Progress learning loop bold ideas careful review",
+     "type": "text",
+     "variant": "lead"
+    },
+    {
+     "h": 6,
+     "w": 6,
+     "col": 7,
+     "row": 2,
+     "type": "diagram",
+     "items": [
+      {
+       "icon": "briefcase",
+       "text": "Clear scope",
+       "detail": "Shared ownership faster delivery steady"
+      },
+      {
+       "icon": "lightbulb",
+       "text": "Quality customer",
+       "detail": "Value team growth simple tools"
+      },
+      {
+       "icon": "robot",
+       "text": "Better focus",
+       "detail": "Open feedback reliable systems measured"
+      },
+      {
+       "icon": "cloud",
+       "text": "Progress learning loop",
+       "detail": "Bold ideas careful review clear"
+      },
+      {
+       "icon": "users",
+       "text": "Scope shared ownership",
+       "detail": "Faster delivery steady quality customer value"
+      }
+     ],
+     "label": "Team growth",
+     "variant": "pyramid"
+    }
+   ],
+   "layout": "freeform",
+   "arrange": "split",
+   "background": "gradient"
+  },
+  {
+   "id": "s-workflow",
+   "blocks": [
+    {
+     "h": 1,
+     "w": 12,
+     "col": 1,
+     "row": 2,
+     "text": "Simple tools",
+     "type": "text",
+     "variant": "eyebrow"
+    },
+    {
+     "h": 2,
+     "w": 12,
+     "col": 1,
+     "row": 3,
+     "size": "3xl",
+     "text": "Better focus open feedback reliable systems *measured*",
+     "type": "heading"
+    },
+    {
+     "h": 2,
+     "w": 12,
+     "col": 1,
+     "row": 5,
+     "type": "steps",
+     "items": [
+      {
+       "icon": "briefcase",
+       "text": "Progress learning"
+      },
+      {
+       "icon": "robot",
+       "text": "Loop bold"
+      },
+      {
+       "icon": "lightbulb",
+       "text": "Ideas careful"
+      },
+      {
+       "icon": "code",
+       "text": "Review clear"
+      },
+      {
+       "icon": "check-circle",
+       "text": "Scope shared"
+      },
+      {
+       "icon": "eye",
+       "text": "Ownership faster"
+      }
+     ],
+     "direction": "row"
+    },
+    {
+     "h": 1,
+     "w": 12,
+     "col": 1,
+     "row": 7,
+     "text": "Delivery steady quality customer value team growth simple tools better focus open feedback reliable systems measured progress learning loop bold ideas careful review clear scope shared ownership faster delivery",
+     "type": "text",
+     "variant": "caption"
+    }
+   ],
+   "layout": "freeform",
+   "background": "dots"
+  },
+  {
+   "id": "s-expansion",
+   "blocks": [
+    {
+     "h": 2,
+     "w": 10,
+     "col": 1,
+     "row": 1,
+     "size": "3xl",
+     "text": "Steady quality customer value *team*",
+     "type": "heading"
+    },
+    {
+     "h": 3,
+     "w": 4,
+     "col": 1,
+     "row": 3,
+     "type": "card",
+     "blocks": [
+      {
+       "icon": "shield-check",
+       "size": "xl",
+       "type": "icon",
+       "variant": "chip"
+      },
+      {
+       "size": "l",
+       "text": "Growth",
+       "type": "heading"
+      },
+      {
+       "size": "s",
+       "text": "Simple tools better focus open",
+       "type": "text",
+       "variant": "caption"
+      }
+     ]
+    },
+    {
+     "h": 3,
+     "w": 4,
+     "col": 5,
+     "row": 3,
+     "type": "card",
+     "blocks": [
+      {
+       "icon": "map-pin",
+       "size": "xl",
+       "type": "icon",
+       "variant": "chip"
+      },
+      {
+       "size": "l",
+       "text": "Feedback reliable",
+       "type": "heading"
+      },
+      {
+       "size": "s",
+       "text": "Systems measured progress learning loop bold ideas",
+       "type": "text",
+       "variant": "caption"
+      }
+     ]
+    },
+    {
+     "h": 3,
+     "w": 4,
+     "col": 9,
+     "row": 3,
+     "type": "card",
+     "blocks": [
+      {
+       "icon": "robot",
+       "size": "xl",
+       "type": "icon",
+       "variant": "chip"
+      },
+      {
+       "size": "l",
+       "text": "Careful review",
+       "type": "heading"
+      },
+      {
+       "size": "s",
+       "text": "Clear scope shared ownership faster delivery",
+       "type": "text",
+       "variant": "caption"
+      }
+     ]
+    },
+    {
+     "h": 3,
+     "w": 4,
+     "col": 1,
+     "row": 6,
+     "type": "card",
+     "blocks": [
+      {
+       "icon": "share-network",
+       "size": "xl",
+       "type": "icon",
+       "variant": "chip"
+      },
+      {
+       "size": "l",
+       "text": "Steady quality",
+       "type": "heading"
+      },
+      {
+       "size": "s",
+       "text": "Customer value team growth simple tools",
+       "type": "text",
+       "variant": "caption"
+      }
+     ]
+    },
+    {
+     "h": 3,
+     "w": 4,
+     "col": 5,
+     "row": 6,
+     "type": "card",
+     "blocks": [
+      {
+       "icon": "code",
+       "size": "xl",
+       "type": "icon",
+       "variant": "chip"
+      },
+      {
+       "size": "l",
+       "text": "Better focus",
+       "type": "heading"
+      },
+      {
+       "size": "s",
+       "text": "Open feedback reliable systems measured",
+       "type": "text",
+       "variant": "caption"
+      }
+     ]
+    },
+    {
+     "h": 3,
+     "w": 4,
+     "col": 9,
+     "row": 6,
+     "text": "Progress learning loop bold ideas careful review",
+     "type": "text",
+     "variant": "caption"
+    }
+   ],
+   "layout": "freeform",
+   "arrange": "cards",
+   "background": "surface"
+  },
+  {
+   "id": "s-operating-model",
+   "title": "Clear scope shared ownership faster delivery *steady*",
+   "layout": "comparison",
+   "eyebrow": "Quality customer",
+   "variant": "split",
+   "background": "inverse",
+   "comparison": {
+    "left": {
+     "tone": "negative",
+     "title": "Value team",
+     "points": [
+      "Growth simple tools",
+      "Better focus",
+      "Open feedback reliable systems",
+      "Measured progress learning loop"
+     ]
+    },
+    "right": {
+     "tone": "positive",
+     "title": "Bold ideas",
+     "points": [
+      "Careful review clear scope shared",
+      "Ownership faster delivery",
+      "Steady quality customer",
+      "Value team growth simple tools"
+     ]
+    },
+    "verdict": "Better focus open feedback reliable systems"
+   }
+  },
+  {
+   "id": "s-measure",
+   "blocks": [
+    {
+     "h": 2,
+     "w": 10,
+     "col": 1,
+     "row": 1,
+     "size": "3xl",
+     "text": "Measured progress learning loop *bold*",
+     "type": "heading"
+    },
+    {
+     "h": 3,
+     "w": 3,
+     "col": 1,
+     "row": 3,
+     "type": "card",
+     "blocks": [
+      {
+       "icon": "timer",
+       "size": "xl",
+       "type": "icon",
+       "variant": "chip"
+      },
+      {
+       "size": "l",
+       "text": "Ideas careful",
+       "type": "heading"
+      },
+      {
+       "size": "s",
+       "text": "Review clear scope shared ownership faster delivery steady",
+       "type": "text",
+       "variant": "caption"
+      }
+     ]
+    },
+    {
+     "h": 3,
+     "w": 3,
+     "col": 4,
+     "row": 3,
+     "type": "card",
+     "blocks": [
+      {
+       "icon": "check-circle",
+       "size": "xl",
+       "type": "icon",
+       "variant": "chip"
+      },
+      {
+       "size": "l",
+       "text": "Quality",
+       "type": "heading"
+      },
+      {
+       "size": "s",
+       "text": "Customer value team growth simple tools better focus",
+       "type": "text",
+       "variant": "caption"
+      }
+     ]
+    },
+    {
+     "h": 3,
+     "w": 3,
+     "col": 7,
+     "row": 3,
+     "type": "card",
+     "blocks": [
+      {
+       "icon": "heartbeat",
+       "size": "xl",
+       "type": "icon",
+       "variant": "chip"
+      },
+      {
+       "size": "l",
+       "text": "Open",
+       "type": "heading"
+      },
+      {
+       "size": "s",
+       "text": "Feedback reliable systems measured progress learning loop bold",
+       "type": "text",
+       "variant": "caption"
+      }
+     ]
+    },
+    {
+     "h": 3,
+     "w": 3,
+     "col": 10,
+     "row": 3,
+     "type": "card",
+     "blocks": [
+      {
+       "icon": "robot",
+       "size": "xl",
+       "type": "icon",
+       "variant": "chip"
+      },
+      {
+       "size": "l",
+       "text": "Ideas",
+       "type": "heading"
+      },
+      {
+       "size": "s",
+       "text": "Careful review clear scope shared ownership faster delivery",
+       "type": "text",
+       "variant": "caption"
+      }
+     ]
+    },
+    {
+     "h": 3,
+     "w": 4,
+     "col": 1,
+     "row": 6,
+     "type": "card",
+     "blocks": [
+      {
+       "icon": "handshake",
+       "size": "xl",
+       "type": "icon",
+       "variant": "chip"
+      },
+      {
+       "size": "l",
+       "text": "Steady quality",
+       "type": "heading"
+      },
+      {
+       "size": "s",
+       "text": "Customer value team growth simple tools better focus",
+       "type": "text",
+       "variant": "caption"
+      }
+     ]
+    },
+    {
+     "h": 3,
+     "w": 4,
+     "col": 5,
+     "row": 6,
+     "type": "card",
+     "blocks": [
+      {
+       "icon": "graduation-cap",
+       "size": "xl",
+       "type": "icon",
+       "variant": "chip"
+      },
+      {
+       "size": "l",
+       "text": "Open feedback",
+       "type": "heading"
+      },
+      {
+       "size": "s",
+       "text": "Reliable systems measured progress learning",
+       "type": "text",
+       "variant": "caption"
+      }
+     ]
+    },
+    {
+     "h": 3,
+     "w": 4,
+     "col": 9,
+     "row": 6,
+     "text": "Loop bold ideas careful review clear scope shared ownership faster delivery steady",
+     "type": "text",
+     "variant": "caption"
+    }
+   ],
+   "layout": "freeform",
+   "arrange": "cards",
+   "background": "default"
+  },
+  {
+   "id": "s-roadmap",
+   "title": "Quality customer value team growth simple",
+   "layout": "timeline",
+   "bullets": [
+    {
+     "text": "Tools better focus",
+     "label": "Open feedback",
+     "detail": "Reliable systems measured progress learning loop bold ideas careful review"
+    },
+    {
+     "text": "Clear scope shared",
+     "label": "Ownership faster",
+     "detail": "Delivery steady quality customer value team growth simple tools better focus open feedback"
+    },
+    {
+     "text": "Reliable systems measured",
+     "label": "Progress learning",
+     "detail": "Loop bold ideas careful review clear scope shared ownership faster"
+    },
+    {
+     "text": "Delivery steady quality",
+     "label": "Customer value",
+     "detail": "Team growth simple tools better focus open feedback reliable systems"
+    }
+   ],
+   "eyebrow": "Measured progress learning",
+   "variant": "horizontal",
+   "background": "surface"
+  },
+  {
+   "id": "s-engineers",
+   "blocks": [
+    {
+     "h": 1,
+     "w": 6,
+     "col": 1,
+     "row": 2,
+     "text": "Loop bold",
+     "type": "text",
+     "variant": "eyebrow"
+    },
+    {
+     "h": 3,
+     "w": 6,
+     "col": 1,
+     "row": 3,
+     "size": "3xl",
+     "text": "Ideas careful review clear scope shared *ownership*",
+     "type": "heading"
+    },
+    {
+     "h": 2,
+     "w": 6,
+     "col": 1,
+     "row": 6,
+     "text": "Faster delivery steady quality customer value",
+     "type": "text",
+     "variant": "lead"
+    },
+    {
+     "h": 3,
+     "w": 6,
+     "col": 7,
+     "row": 2,
+     "size": "s",
+     "type": "list",
+     "items": [
+      {
+       "icon": "target",
+       "text": "Team growth simple tools better focus"
+      },
+      {
+       "icon": "robot",
+       "text": "Open feedback reliable systems measured"
+      },
+      {
+       "icon": "lightbulb",
+       "text": "Progress learning loop bold ideas careful"
+      },
+      {
+       "icon": "cloud",
+       "text": "Review clear scope shared ownership"
+      },
+      {
+       "icon": "users",
+       "text": "Faster delivery steady quality customer value"
+      },
+      {
+       "icon": "check-circle",
+       "text": "Team growth simple tools"
+      }
+     ],
+     "variant": "check"
+    },
+    {
+     "h": 3,
+     "w": 6,
+     "col": 7,
+     "row": 5,
+     "text": "Better focus open feedback reliable systems measured progress learning loop bold ideas",
+     "type": "text",
+     "variant": "caption"
+    }
+   ],
+   "layout": "freeform",
+   "arrange": "split",
+   "background": "aurora"
+  },
+  {
+   "id": "s-future",
+   "cta": {
+    "text": "Careful review clear scope shared ownership"
+   },
+   "align": "center",
+   "title": "Faster delivery steady quality customer *value*",
+   "layout": "closing",
+   "eyebrow": "Team growth simple tools better",
+   "subtitle": "Focus open feedback reliable systems measured progress learning loop bold ideas careful review clear scope shared ownership faster delivery steady quality customer value team growth simple tools better focus open feedback reliable systems measured progress learning",
+   "background": "accent"
+  }
+ ]
+}

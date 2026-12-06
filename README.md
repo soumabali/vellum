@@ -60,12 +60,14 @@ npm run mock:openai &      # in another terminal, with npm run dev running
 node scripts/e2e-accounts.mjs  # 129 checks: open registration, rate limits, roles, admin, impersonation read-only + expiry,
                                # audit log, draft/public/password/trash, owner-only delete, design-system trash, admin delete-account, unlock cookie, slug redirects, OG meta,
                                # HTML upload + sandbox origin CSP, ingest preview/approve/promote, insight notes, convert
-node scripts/e2e-mcp.mjs   # 133 checks: MCP + OAuth 2.1 end to end with the official MCP SDK client (discovery, DCR, PKCE,
+node scripts/e2e-mcp.mjs   # 144 checks: MCP + OAuth 2.1 end to end with the official MCP SDK client (discovery, DCR, PKCE,
                            # consent, tools, strict schemas, drafts/versions, previews + expiry, scopes, revocation, refresh
                            # rotation/reuse, rate limits, impersonation block, least privilege, admin make-global, audit)
 node scripts/e2e-pt7.mjs   # 57 checks: per-user theme, duplicate, HTML/PDF export (incl. uploaded decks), always-dark public pages,
                            # server-side scope widening (needs dev + dev:content + mock:openai)
 node scripts/e2e-prompt.mjs # long outlines (~9.5k) on the dashboard prompt and studio chat, plus the 50,000 character cap
+node scripts/e2e-pt13.mjs  # 33 checks: design-system rules in the AI request, background allowlist + blocked fills (stored + rendered),
+                           # consistency report + "Fix these", apply latest design-system version (owner-only, undo/redo)
 node scripts/e2e.mjs       # 74 end-to-end checks: auth, settings test, design system, snapshot,
                            # chat create + patch (incl. 9.5k outlines), undo/redo, freeform create/update/reject/repair,
                            # save, publish (no external links, no-JS fallback), noindex, draft privacy
@@ -115,6 +117,34 @@ Multi-user ready from day one, although the MVP is single-user:
 Tokens are validated by `src/shared/tokens.ts` (no free-form CSS). Creating a presentation copies the system's
 tokens into `presentations.design_snapshot`. Chat can tweak that copy (`set_tokens`) without touching the shared
 system; editing the system later does not change existing decks.
+
+**Design-system rules, limits and presets (PT-13).** Every deck records the design-system version its snapshot came
+from (`presentations.design_version`, also stored per revision so undo/restore brings it back; decks made earlier infer
+the version that was active when they were created). For every AI call (create, chat edit, regenerate) that version's
+rules (do/don't/layout/typography/voice/components) plus the optional `tokens.usage` and `tokens.presets` are sent as a
+`<design_system>` system message right after the cached prefix (`src/shared/designUsage.ts`, capped at 6,000 chars; older
+turns and extra focus slides are shed first). The block states that it overrides Vellum's house style (background
+rhythm, accent-filled focal card), which the system prompt now calls defaults. A design system with no rules and no
+usage/presets sends nothing extra and renders byte-identically (golden hashes in `scripts/fixtures/golden-render.json`).
+
+- `tokens.usage` (all optional): `backgrounds` allowlist, `backgroundLimits` (max slides per deck per background),
+  `blockedCardFills` (`accent|inverse|chart` solid card fills), and check targets `maxAccentFills`, `maxEqualCards`,
+  `maxLayoutRepeats`, `maxWordsPerSlide`, `maxBackgroundKinds`. Backgrounds and fills are enforced after every AI patch
+  and again by the renderer (nearest allowed background; solid fill → outline; `two_column` filled → cards).
+- `tokens.presets` (all optional): `kpi`, `comparison`, `process`, `timeline`, `callout`, `chart`, `cards` with small
+  enumerated knobs. The renderer uses them as defaults only when a slide leaves the field out; item limits are reported by
+  the check, never truncated. Presets cannot change diagram internals, per-component font sizes, or add block types.
+- Chat `set_tokens` cannot change `usage`/`presets` (only the design system can). MCP `update_design_system` replaces them
+  whole and `null` removes them (still as a draft).
+- Consistency check (`checkDeck`, deterministic, no AI): background variety vs the allowlist, repeated or adjacent
+  layouts, too many equal cards, text density, accent-fill overuse, preset item limits. `GET /api/presentations/:id/consistency`,
+  included in the deck payload, shown in the studio ("Design check"); "Fix these with AI" sends a chat edit with
+  `fixConsistency: true`, which adds the top issues as `<consistency_report>` and focuses those slides. MCP
+  `preview_design_system` returns the same report for the sample deck.
+- "Design system vN available" in the studio: `POST /api/presentations/:id/apply-design` (owner only, not while viewing
+  as another user) re-snapshots the active version as a new revision; Undo restores the previous tokens and version.
+- The validator warns (never errors) when a chart color equals or is close to `colors.text`/`colors.background`, is too
+  light/dark for the background, repeats, or when the palette has fewer than 6 colors (c6 wraps to c1).
 
 ### Document, patches, revisions
 `src/shared/document.ts` defines the document (`schema_version: 2`) and `migrateDocument()`. v2 only adds optional

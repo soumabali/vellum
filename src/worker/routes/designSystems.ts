@@ -75,7 +75,8 @@ designSystems.put("/:id", async (c) => {
   if (body.data.tokens !== undefined) {
     const t = DesignTokensSchema.safeParse(body.data.tokens);
     if (!t.success) return c.json({ error: t.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") }, 400);
-    tokens = t.data;
+    tokens = normalizeTokens(t.data); // drops empty usage/presets left by the editor
+
   }
   // Every save from the app is a new active version (history + restore); a pending MCP draft stays pending.
   const r = await addVersion(c.var.db, cur, { name: body.data.name || cur.name, description: body.data.description ?? cur.description, tokens, rules: cur.rules }, { source: "app", activate: true, createdBy: "Vellum app" });

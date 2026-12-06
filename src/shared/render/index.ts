@@ -8,6 +8,7 @@ import { gridMetrics, type Block } from "../freeform";
 import { esc, plain, safeUrl } from "./util";
 import { viewerScript } from "./viewer";
 import { withAutoIcons } from "../autoicon";
+import { applyDesign } from "../designUsage";
 
 export type { RenderAssets, ResolvedIcon } from "./layouts";
 export type MotionConfig = { in: Record<string, string | number>[]; out: Record<string, string | number>[]; enter?: string };
@@ -48,15 +49,10 @@ const NOSCRIPT_CSS = `html,body{height:auto;overflow:auto}.viewport{position:sta
 
 const defaultMotion = Object.fromEntries(motionRegistry.map((m) => [m.id, m.config]));
 
-function slideBg(s: Slide, t: DesignTokens) {
-  if (s.background === "image") return safeUrl(s.backgroundImage) ? "image" : "default";
-  if (s.background && s.background !== "default") return s.background;
-  if (t.background.accentSlides && (s.layout === "section" || s.layout === "closing")) return "accent";
-  return "default";
-}
 
 export function renderDeck(source: PresentationDocument, t: DesignTokens, assets: RenderAssets, opts: RenderOptions): string {
-  const doc = withAutoIcons(source);
+  // Design-system presets and usage limits (no-op unless the design system sets them), then final backgrounds.
+  const { doc, backgrounds } = applyDesign(withAutoIcons(source), t);
   const base = opts.assetBase ?? "";
   let sectionNo = 0;
   const total = doc.slides.length;
@@ -66,7 +62,7 @@ export function renderDeck(source: PresentationDocument, t: DesignTokens, assets
     const enter = (opts.motion ?? defaultMotion)[presetId]?.enter ?? "rise";
     const ctx: SlideCtx = { t, assets, index, total, sectionNo, enter };
     const render = s.layout === "freeform" ? renderFreeform : (LAYOUT_RENDERERS[s.layout] ?? LAYOUT_RENDERERS.content);
-    const bg = slideBg(s, t);
+    const bg = backgrounds[index];
     const bgHex = bg === "accent" ? t.colors.accent : bg === "inverse" ? t.colors.text : bg === "surface" ? t.colors.surface : t.colors.background;
     const showLogo = t.logo.placement === "all" || (t.logo.placement === "title_only" && (s.layout === "title" || s.layout === "closing"));
     const logoUrl = safeUrl(isDark(bgHex) ? (t.logo.lightUrl ?? t.logo.darkUrl) : (t.logo.darkUrl ?? t.logo.lightUrl));

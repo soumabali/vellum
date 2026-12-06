@@ -13,6 +13,8 @@ import { buildMessages, RECENT_TURNS } from "./context";
 import { buildSystemPrefix, PATCH_JSON_SCHEMA } from "./prompt";
 import { assetCatalog, searchAssets } from "../services/assets";
 import { commitRevision, nextSeq } from "../services/presentations";
+import { deckDesign } from "../services/deckDesign";
+import { checkDeck, consistencyContext, enforceUsage } from "../../shared/designUsage";
 import type { Presentation, User } from "../db/schema";
 
 export class AiNotConfigured extends Error {}
@@ -52,7 +54,7 @@ function parseModelJson(content: string) {
   return parseModelResponse(json);
 }
 
-export interface ChatInput { text: string; activeSlideIds?: string[]; imageDataUrls?: string[] }
+export interface ChatInput { text: string; activeSlideIds?: string[]; imageDataUrls?: string[]; /** send the deck's consistency report so the model fixes it */ fixConsistency?: boolean }
 
 export async function runChat(db: Db, env: Env, user: User, pres: Presentation, input: ChatInput) {
   const cfg = await loadAiConfig(db, env, user.id);
@@ -73,10 +75,17 @@ export async function runChat(db: Db, env: Env, user: User, pres: Presentation, 
   const files = await db.select({ id: schema.presentationFiles.id, name: schema.presentationFiles.name, mime: schema.presentationFiles.mime, charCount: schema.presentationFiles.charCount })
     .from(schema.presentationFiles).where(and(eq(schema.presentationFiles.presentationId, pres.id), eq(schema.presentationFiles.userId, user.id)));
 
+  // The deck's design system (rules of the version its snapshot came from) outranks the house style.
+  const design = await deckDesign(db, pres);
+  const report = input.fixConsistency ? checkDeck(doc, tokens) : null;
+  const reportIds = report ? [...new Set(report.issues.slice(0, 8).flatMap((i) => i.slides))].map((n) => doc.slides[n - 1]?.id).filter(Boolean) as string[] : [];
   const { messages, focusIds, estimatedTokens } = buildMessages({
-    systemPrefix: await systemPrefix(db), doc, tokens, activeSlideIds: input.activeSlideIds ?? [], summary: pres.chatSummary,
+    systemPrefix: await systemPrefix(db), doc, tokens, activeSlideIds: [...(input.activeSlideIds ?? []), ...reportIds], summary: pres.chatSummary,
     recent, files, userText: input.text, imageUrls: caps.vision ? input.imageDataUrls : [], softInputLimit: caps.softInputLimit,
+    design: { name: design.name ?? undefined, version: design.version, rules: design.rules, tokens },
+    consistency: report ? consistencyContext(report) : undefined,
   });
+  const designMsg = messages[1]?.role === "system" && typeof messages[1].content === "string" && messages[1].content.startsWith("<design_system") ? messages[1] : null;
 
   const usage: Usage = { inputTokens: 0, cachedTokens: 0, outputTokens: 0 };
   const add = (u: Usage) => { usage.inputTokens += u.inputTokens; usage.cachedTokens += u.cachedTokens; usage.outputTokens += u.outputTokens; };
@@ -175,7 +184,7 @@ export async function runChat(db: Db, env: Env, user: User, pres: Presentation, 
     retries++;
     log.push(`Retry ${retries}: ${pending.length} slide change${pending.length === 1 ? "" : "s"} did not fit (${pending.map((x) => x.target ?? "?").join(", ")})`);
     convo.length = 0;
-    convo.push(...retryMessages(messages[0], input.text, working, pending));
+    convo.push(...retryMessages(messages[0], input.text, working, pending, designMsg));
   }
 
   const asstSeq = userSeq + 1;
@@ -193,6 +202,10 @@ export async function runChat(db: Db, env: Env, user: User, pres: Presentation, 
     throw new AiError(msg, 422);
   }
 
+  // Final pass of the design-system limits (fallback slides included). Idempotent; no-op without limits.
+  const enforced = enforceUsage(working, workingTokens);
+  working = enforced.doc;
+  log.push(...enforced.notes);
   const changed = appliedOps.length > 0;
   if (!changed && pending.length) {
     const msg = `I could not apply that change (${pending[0].message.slice(0, 300)}). Nothing was modified; try rephrasing or asking for fewer slides at a time.`;
@@ -233,11 +246,12 @@ function retryOps(ops: PatchOp[], pending: PendingOp[]): PatchOp[] {
 }
 
 /** Compact retry conversation: stable prefix (cached) + outline + the failed ops + per-slide errors. */
-function retryMessages(system: Msg, request: string, doc: PresentationDocument, pending: PendingOp[]): Msg[] {
+function retryMessages(system: Msg, request: string, doc: PresentationDocument, pending: PendingOp[], design: Msg | null = null): Msg[] {
   const failed = pending.map((p) => p.op);
   const lines = pending.map((p) => `- ${p.target ?? "op"}: ${p.message.slice(0, 500)}`).join("\n");
   return [
     system,
+    ...(design ? [design] : []),
     { role: "user", content: `<deck_outline>${JSON.stringify(outline(doc))}</deck_outline>\n<request>${request}</request>` },
     { role: "assistant", content: JSON.stringify({ reply: "", ops: failed }) },
     { role: "user", content: `Everything else in your answer was applied. These ${pending.length} op(s) could not be, because:\n${lines}\n\nReturn {"reply": "...", "ops": [...]} with ONLY corrected versions of these ops (same slide ids). Make each slide simpler if needed: fewer blocks, no overlapping text blocks, shorter text, bigger areas for cards. Do not resend anything else.` },

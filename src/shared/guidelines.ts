@@ -5,12 +5,13 @@ import { BACKGROUNDS, CARD_STYLES, DENSITIES } from "./document";
 import { DESIGN_PRESETS } from "./tokens";
 import { FONT_FAMILIES } from "./render/css";
 import { ICON_PACKS, MOTION_IDS } from "./dsSchema";
+import { BACKGROUND_IDS, CARD_FILL_GROUPS, CARD_STYLE_IDS, FREEFORM_CARD_VARIANTS } from "./designKnobs";
 
 /**
  * Curated, public design knowledge for outside assistants (MCP get_guidelines). Built from the same registries the
  * renderer uses, plus hand-written principles. Never includes internal generation prompts.
  */
-export const GUIDELINE_TOPICS = ["overview", "tokens", "color", "typography", "layouts", "blocks", "motion", "rules", "principles", "do_dont", "workflow", "presets"] as const;
+export const GUIDELINE_TOPICS = ["overview", "tokens", "color", "typography", "layouts", "blocks", "motion", "rules", "usage", "principles", "do_dont", "workflow", "presets"] as const;
 export type GuidelineTopic = (typeof GUIDELINE_TOPICS)[number];
 
 const bullets = (xs: string[]) => xs.map((x) => `- ${x}`).join("\n");
@@ -19,7 +20,8 @@ const SECTIONS: Record<GuidelineTopic, () => string> = {
   overview: () => `# Vellum design systems
 A Vellum design system is the brand layer every generated deck is rendered with. It has three parts:
 1. **tokens**: structured values the renderer reads directly (colors, typography, logo placement, layout, motion, icons, charts, images, chrome, background). See topic \`tokens\`.
-2. **rules**: short written guidance the deck writer follows (typography, layout, do, dont, voice) plus named **components**. See topic \`rules\`.
+2. **rules**: short written guidance the deck writer follows (typography, layout, do, dont, voice) plus named **components**. See topic \`rules\`. Every generation and edit receives them, and they override Vellum's house style.
+   Optional **tokens.usage** (enforced limits: allowed backgrounds, per-deck limits, blocked card fills, consistency targets) and **tokens.presets** (component style defaults) make the rules hard where text is not enough. See topic \`usage\`.
 3. **name + description**: how people pick it in the app.
 
 Decks are 16:9 (1920x1080 canvas), HTML-rendered, with ${layouts.length} layouts and a freeform 12x8 grid of ${BLOCK_TYPES.length} block types. You never write CSS: you set tokens, and the renderer derives everything (type scale, cards, charts, icons, motion) from them.
@@ -42,6 +44,8 @@ charts:     engine svg|chartjs, style minimal|bold|soft, gridlines, showValues
 images:     radius 0-64, overlay none|gradient|tint, grayscale
 chrome:     pageNumbers, footerText (<=80 chars), progressBar
 background: texture none|grain|dots|grid|glow, accentSlides (section/closing slides filled with accent)
+usage:      optional enforced limits (see topic 'usage'); null removes them
+presets:    optional component style presets (see topic 'usage'); null removes them
 \`\`\`
 Derived by the renderer: type sizes (baseSize x scale^n for sizes ${SIZES.join(", ")}), card styles (${CARD_STYLES.join(", ")}), slide backgrounds (${BACKGROUNDS.join(", ")}), tones (${TONES.join(", ")}; c1-c6 map to colors.chart).`,
 
@@ -91,6 +95,37 @@ components: [{ name: "KPI tile", description: "Solid surface card, big accent st
 \`\`\`
 In update_design_system, each rules key you send replaces that list; omitted keys are kept; send [] to clear a list.`,
 
+  usage: () => `# Usage limits and component presets (optional, enforced)
+Written rules guide the deck writer; these two optional token sections are **enforced** by Vellum (prompt + normalizer + renderer) and measured by the deck consistency checker. Leave them out for Vellum's expressive house style. Each is replaced whole when you send it; send null to remove it.
+\`\`\`
+usage:
+  backgrounds:      allowlist, subset of ${BACKGROUND_IDS.join("|")} (omit = all allowed)
+  backgroundLimits: { <background>: max slides per deck }, e.g. { "inverse": 1, "accent": 1 }
+  blockedCardFills: [${CARD_FILL_GROUPS.join("|")}]  solid card fills that are not allowed (they render as outlined cards)
+  maxAccentFills:   checker target, accent-filled cards + accent slides per deck (default 2)
+  maxEqualCards:    checker target, same-size cards per slide (default 5)
+  maxLayoutRepeats: checker target, uses of one fixed layout+variant per deck (default 1 for comparison, 2 otherwise)
+  maxWordsPerSlide: checker target (default 80)
+  maxBackgroundKinds: checker target, different backgrounds per deck (default 4)
+presets (each optional; applied as defaults when a slide leaves the field out):
+  kpi:        variant cards|plain, cards ${CARD_STYLE_IDS.join("|")}, tone accent|default|muted|c1..c6 (stat number color), maxItems 1-4
+  comparison: variant cards|split, background <one background>, maxPoints 2-8
+  process:    visual steps|flow (guidance), direction row|column, numbered true|false (numbers instead of icons), maxItems 2-8
+  timeline:   variant horizontal|vertical, maxItems 3-6
+  callout:    variant ${FREEFORM_CARD_VARIANTS.join("|")}, tone default|surface|soft|accent|inverse  (how the one focal/highlighted card looks)
+  chart:      variant side|wide, maxSeries 1-6
+  cards:      variant ${FREEFORM_CARD_VARIANTS.join("|")} (freeform cards), style ${CARD_STYLE_IDS.join("|")} (fixed layouts), columns cards|plain|filled (two_column), maxItems 2-8
+\`\`\`
+How each is enforced:
+${bullets([
+    "backgrounds / backgroundLimits: a disallowed or over-limit background is replaced by the visually nearest allowed one (aurora -> gradient -> surface -> default, dots -> grid -> default, inverse -> surface -> default, accent -> inverse -> surface -> default). accentSlides only fills section/closing slides when accent is allowed.",
+    "blockedCardFills: a solid/flat card in a blocked tone becomes an outlined card in that tone; two_column 'filled' becomes 'cards' when accent is blocked.",
+    "presets: defaults only. They never override a field the slide sets, never truncate content (max* values are reported by the consistency checker instead), and the deck writer is told about them. process.visual is guidance only.",
+    "Checker targets (max*): not enforced; the deck consistency checker in the studio flags slides over them and can ask the AI to fix them.",
+    "Not expressible here: diagram internals (e.g. the accent last node of a flow), font sizes per component, new block types, per-slide colors outside the palette. Use written rules for those.",
+  ])}
+Example (restrained corporate deck): usage { backgrounds: ["default","surface","inverse"], backgroundLimits: { inverse: 1 }, blockedCardFills: ["accent"], maxAccentFills: 1 }, presets { callout: { variant: "outline", tone: "accent" }, comparison: { variant: "cards" } }.`,
+
   principles: () => `# Principles
 ${bullets([
     "Restraint: one accent color, two type families, one texture.",
@@ -110,7 +145,7 @@ ${bullets(["Don't paste brand guideline documents or slide content into rules; s
   workflow: () => `# Recommended workflow
 1. list_design_systems to see what exists (yours only).
 2. create_design_system from the closest base_preset, or update_design_system on an existing one (creates a draft version).
-3. validate_design_system and fix errors.
+3. validate_design_system and fix errors (warnings such as a chart color equal to the text color, or fewer than 6 chart colors, are worth fixing too).
 4. preview_design_system and share the link (valid ~30 minutes) so the person can see real slides; use compare_with_previous to show the change.
 5. Ask the owner to open Vellum > Design systems and activate the draft. Older versions can be restored there.`,
 

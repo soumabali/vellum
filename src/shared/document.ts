@@ -3,6 +3,7 @@ import layoutsRegistry from "./registry/layouts.json";
 import { BulletSchema, ChartSchema, ColumnSchema, SideSchema, StatSchema, str } from "./primitives";
 import { BlockSchema, MAX_BLOCKS, blockSummary, checkBlocks } from "./freeform";
 import { ARRANGEMENTS } from "./compose";
+import { BACKGROUND_IDS, CARD_STYLE_IDS } from "./designKnobs";
 
 export { BulletSchema, ChartSchema, ColumnSchema, SideSchema, StatSchema };
 
@@ -17,9 +18,9 @@ export const SCHEMA_VERSION = 2;
 export const LAYOUT_IDS = layoutsRegistry.map((l) => l.id) as [string, ...string[]];
 /** Allowed `variant` values per layout, from the layout registry. */
 export const LAYOUT_VARIANTS: Record<string, string[]> = Object.fromEntries(layoutsRegistry.map((l) => [l.id, ((l as { variants?: string[] }).variants ?? [])]));
-export const BACKGROUNDS = ["default", "surface", "accent", "inverse", "gradient", "aurora", "dots", "grid", "image"] as const;
+export const BACKGROUNDS = BACKGROUND_IDS;
 export const DENSITIES = ["compact", "comfortable", "airy"] as const;
-export const CARD_STYLES = ["outline", "solid", "soft", "flat"] as const;
+export const CARD_STYLES = CARD_STYLE_IDS;
 
 export const SlideShape = z.object({
   id: z.string().min(1).max(40),

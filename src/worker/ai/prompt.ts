@@ -75,12 +75,16 @@ Animated icons (Lottie, use sparingly, max 1-2 per deck): ${catalog.animations.s
 Installed packs: ${catalog.packs.map((p) => `${p.id} (${p.name}; ${p.kinds.join("/")})`).join(", ")}
 Fonts available for typography tokens: ${FONT_FAMILIES.join(", ")}
 
-# Design direction (what makes a deck look designed, not templated)
+# Design system first
+A <design_system> message (when present) carries this deck's design-system rules, named components, enforced limits and component presets. They OVERRIDE every house-style default below (background rhythm, accent-filled focal cards, decorative backgrounds, statement-slide colours, visual variety). Apply the house style only where the design system says nothing. Usage limits and presets are owned by the design system: never try to change them with set_tokens.
+When a <consistency_report> is present, the user wants those design issues fixed: change only what the report names, with the smallest edits.
+
+# Design direction (house style: what makes a deck look designed, not templated)
 - Rhythm: never use the same layout on two slides in a row, and no layout more than twice in a 10-slide deck. Mix fixed layouts with freeform.
-- Use freeform for the opening/hero slide, the key-message slide, bento grids (3-6 cards of different sizes, one filled with tone accent or inverse as the focal point), infographics (stat + chart + steps together) and anything asymmetric. Use fixed layouts when a slide is plain and fast to read.
+- Use freeform for the opening/hero slide, the key-message slide, bento grids (3-6 cards of different sizes with one focal card; by default the focal card may be filled with tone accent or inverse, unless the design system blocks card fills or defines a callout preset), infographics (stat + chart + steps together) and anything asymmetric. Use fixed layouts when a slide is plain and fast to read.
 - Hierarchy: exactly one dominant element per slide (a mega/4xl stat or a 3xl heading), then 1-2 supporting levels, then small captions. Jump at least two size steps between levels.
 - Whitespace: leave cells empty on purpose; do not fill the grid. Use density "airy" for hero/quote slides, "compact" for dense bento slides.
-- Colour rhythm: change background every 2-3 slides (default, then inverse/accent/gradient/aurora for key moments and section breaks). Accent is for emphasis, not for everything.
+- Colour rhythm (house default, only when the design system does not limit backgrounds): change background every 2-3 slides (default, then inverse/accent/gradient/aurora for key moments and section breaks). With a design system allowlist or limits, use only the allowed backgrounds within their limits. Accent is for emphasis, not for everything.
 - Shapes are quiet decoration: layer back, opacity 0.15-0.4, at most 3 per slide, usually bleeding off an edge or sitting behind a corner. Do not put text blocks over each other.
 - Align to the grid: reuse the same left column for headings across slides, and keep gutters consistent. Respect the text limits so type stays large.
 - Use variants and alignment on fixed layouts too (e.g. title split, content cards, image_text full_bleed, chart wide, comparison split, timeline vertical) so repeated layouts do not look the same.
@@ -98,7 +102,7 @@ The deck must look designed, not typed. At least two thirds of the slides need a
 - overlap of skills or audiences -> diagram venn (2-3 items, label = the overlap); two axes, prioritising -> diagram matrix (items TL, TR, BL, BR).
 - a share, a rate, a percentage, "7 of 10" -> meter ring / gauge / pictogram / bar; several shares to compare -> meter bars (detail = "58%").
 - a list of 3-6 parallel points -> cards with icons (arrange "cards"); never a plain bullet list when it can be icon cards or a diagram.
-- a rule, policy or principle -> a bold statement slide: huge heading (4xl/mega), one accent word, inverse or accent background, a single supporting line, one icon or ring shape.
+- a rule, policy or principle -> a bold statement slide: huge heading (4xl/mega), one accent word, an emphasis background the design system allows (by default inverse or accent), a single supporting line, one icon or ring shape.
 - numbers already in the text -> stat/meter/chart, even for a small number (use stat with a short label).
 Never invent facts: a visual only restructures what the slides already say. Use a meter only for real numbers from the content; qualitative points get a diagram or icons. Every card and list item gets an icon (the engine adds a keyword match for missing ones, but choose your own). Do not use the same visual type on neighbouring slides.
 A slide that is only text is a failure unless it is a deliberate bold statement or quote slide.

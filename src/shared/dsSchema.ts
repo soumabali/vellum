@@ -2,6 +2,7 @@ import { z } from "zod";
 import motionRegistry from "./registry/motion.json";
 import { DesignTokensSchema, deepMerge, luminance, normalizeTokens, type DesignTokens } from "./tokens";
 import { closestFont } from "./ingest";
+import { PresetsSchema, UsageSchema, pruneEmpty } from "./designKnobs";
 import { FONT_FAMILIES } from "./render/css";
 
 /**
@@ -36,6 +37,8 @@ export const TokensPatchSchema = z.object({
   images: z.object({ radius: z.number().min(0).max(64), overlay: z.enum(["none", "gradient", "tint"]), grayscale: z.boolean() }).partial().strict(),
   chrome: z.object({ pageNumbers: z.boolean(), footerText: z.string().max(80), progressBar: z.boolean() }).partial().strict(),
   background: z.object({ texture: z.enum(["none", "grain", "dots", "grid", "glow"]), accentSlides: z.boolean() }).partial().strict(),
+  usage: UsageSchema.nullable().describe("Optional enforced limits: allowed backgrounds, per-deck background limits, blocked solid card fills, consistency targets. Replaced whole when sent; null removes it (back to Vellum's house style). See get_guidelines topic 'usage'."),
+  presets: PresetsSchema.nullable().describe("Optional component style presets (kpi, comparison, process, timeline, callout, chart, cards): defaults the renderer applies when a slide leaves the field out. Replaced whole when sent; null removes it. See get_guidelines topic 'usage'."),
 }).partial().strict();
 export type TokensPatch = z.infer<typeof TokensPatchSchema>;
 
@@ -61,7 +64,14 @@ export const DescriptionSchema = z.string().trim().max(300);
 /** Merges a validated patch onto tokens. Fonts are mapped to installed families; mappings are reported. */
 export function applyTokensPatch(base: unknown, patch: TokensPatch | undefined): { tokens: DesignTokens; notes: string[] } {
   const notes: string[] = [];
-  const merged = deepMerge(normalizeTokens(base), patch ?? {}) as DesignTokens;
+  // usage / presets are replaced whole (not deep-merged) so a removed limit really goes away; null clears them.
+  const { usage, presets, ...rest } = patch ?? {};
+  const merged = deepMerge(normalizeTokens(base), rest) as DesignTokens;
+  for (const [k, v] of [["usage", usage], ["presets", presets]] as const) {
+    if (v === undefined) continue;
+    const pruned = v === null ? undefined : pruneEmpty(v);
+    if (pruned === undefined) delete (merged as Record<string, unknown>)[k]; else (merged as Record<string, unknown>)[k] = pruned;
+  }
   for (const [key, role] of [["headingFont", "heading"], ["bodyFont", "body"]] as const) {
     const asked = patch?.typography?.[key];
     if (!asked) continue;
@@ -77,6 +87,18 @@ export function applyTokensPatch(base: unknown, patch: TokensPatch | undefined):
 export function applyRulesPatch(base: Record<string, unknown>, patch: RulesPatch | undefined): Record<string, unknown> {
   return { ...(base ?? {}), ...(patch ?? {}) };
 }
+
+const expandHex = (h: string) => { const x = h.replace("#", "").toLowerCase(); return x.length === 3 ? x.split("").map((ch) => ch + ch).join("") : x; };
+const isDarkHex = (h: string) => luminance(h) < 0.35;
+/** CIE76 color distance in Lab (D65); < ~12 reads as "the same color" at slide sizes. */
+function lab(h: string) {
+  const x = expandHex(h);
+  const [r, g, b] = [0, 2, 4].map((i) => { const c = parseInt(x.slice(i, i + 2), 16) / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+  const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const X = f((r * 0.4124 + g * 0.3576 + b * 0.1805) / 0.95047), Y = f(r * 0.2126 + g * 0.7152 + b * 0.0722), Z = f((r * 0.0193 + g * 0.1192 + b * 0.9505) / 1.08883);
+  return [116 * Y - 16, 500 * (X - Y), 200 * (Y - Z)];
+}
+export const deltaE = (a: string, b: string) => { const [p, q] = [lab(a), lab(b)]; return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
 
 export function contrast(a: string, b: string) {
   const [l1, l2] = [luminance(a), luminance(b)].sort((x, y) => y - x);
@@ -104,10 +126,34 @@ export function validateDesignSystem(input: { tokens: unknown; rules?: Record<st
     "accent/background": r(need("colors.accent", c.accent, c.background, 3, "warning", "Accent elements on the background", "Pick a more saturated or darker/lighter accent.")),
   };
   if (contrast(c.surface, c.background) < 1.06) issues.push({ level: "info", path: "colors.surface", message: "Surface is almost identical to the background, so cards won't separate.", suggestion: "Offset colors.surface a few percent from the background." });
-  c.chart.forEach((col, i) => { if (contrast(col, c.background) < 1.8) issues.push({ level: "warning", path: `colors.chart[${i}]`, message: `Chart color ${col} is hard to see on the background (${r(contrast(col, c.background))}:1).` }); });
-  const lower = c.chart.map((x) => x.toLowerCase());
+  // Chart palette: every series must be visible on the canvas, must not be a text/background color, and c1-c6 must be distinct.
+  const same = (a: string, b: string) => expandHex(a) === expandHex(b);
+  c.chart.forEach((col, i) => {
+    const path = `colors.chart[${i}]`;
+    if (same(col, c.text)) issues.push({ level: "warning", path, message: `Chart color c${i + 1} (${col}) is the body text color; a series in text color reads as text and disappears on inverse (light) slides.`, suggestion: "Use a distinct hue for the series and keep the text color for labels." });
+    else if (deltaE(col, c.text) < 12) issues.push({ level: "warning", path, message: `Chart color c${i + 1} (${col}) is nearly the body text color (${c.text}); the series reads as text and disappears on inverse (light) slides.`, suggestion: "Use a distinct hue for the series." });
+    else if (contrast(col, c.text) < 1.5) issues.push({ level: "info", path, message: `Chart color c${i + 1} (${col}) is hard to see on inverse slides, whose background is the text color (${r(contrast(col, c.text))}:1).` });
+    if (same(col, c.background)) issues.push({ level: "warning", path, message: `Chart color c${i + 1} (${col}) is the background color, so that series is invisible.`, suggestion: "Replace it with a hue that reaches at least 3:1 on the background." });
+    else if (deltaE(col, c.background) < 12 || contrast(col, c.background) < 1.8) issues.push({ level: "warning", path, message: `Chart color c${i + 1} (${col}) is too ${luminance(col) > luminance(c.background) ? "dark" : "light"} for the background (${r(contrast(col, c.background))}:1).`, suggestion: `Make it ${isDarkHex(c.background) ? "lighter" : "darker"} until it reaches at least 3:1.` });
+  });
+  const lower = c.chart.map((x) => expandHex(x));
   if (new Set(lower).size !== lower.length) issues.push({ level: "warning", path: "colors.chart", message: "Chart palette has duplicate colors." });
-  if (c.chart.length < 4) issues.push({ level: "info", path: "colors.chart", message: "Only 3 chart colors; 4-6 gives multi-series charts room." });
+  if (c.chart.length < 6) {
+    const wraps = Array.from({ length: 6 - c.chart.length }, (_, k) => `c${c.chart.length + k + 1} = c${k + 1}`).join(", ");
+    issues.push({ level: "warning", path: "colors.chart", message: `Only ${c.chart.length} chart colors: the renderer cycles them, so ${wraps} (${c.chart[0]}...). Six-series charts and c1-c6 tones repeat colors.`, suggestion: "Add distinct colors up to six." });
+  }
+  // Usage limits and presets that contradict each other.
+  const u = t.usage, pr = t.presets;
+  if (u?.backgrounds) {
+    const allowed = new Set(u.backgrounds);
+    for (const b of Object.keys(u.backgroundLimits ?? {})) if (!allowed.has(b as never)) issues.push({ level: "info", path: `usage.backgroundLimits.${b}`, message: `A limit is set for "${b}", which usage.backgrounds does not allow anyway.` });
+    if (pr?.comparison?.background && !allowed.has(pr.comparison.background)) issues.push({ level: "warning", path: "presets.comparison.background", message: `The comparison preset uses "${pr.comparison.background}", which usage.backgrounds does not allow; the nearest allowed background is used instead.` });
+    if (!allowed.has("default") && !allowed.has("surface")) issues.push({ level: "info", path: "usage.backgrounds", message: "Neither default nor surface is allowed, so every slide uses an emphasis background." });
+  }
+  if (pr?.callout && u?.blockedCardFills?.length && (pr.callout.variant === "solid" || pr.callout.variant === "flat")) {
+    const g = pr.callout.tone === "accent" ? "accent" : pr.callout.tone === "inverse" ? "inverse" : null;
+    if (g && u.blockedCardFills.includes(g)) issues.push({ level: "warning", path: "presets.callout", message: `The callout preset is a solid ${pr.callout.tone} card, but usage.blockedCardFills blocks ${g} fills; it renders outlined instead.` });
+  }
   if (!FONT_FAMILIES.includes(t.typography.headingFont)) issues.push({ level: "error", path: "typography.headingFont", message: `${t.typography.headingFont} is not installed.` });
   if (!FONT_FAMILIES.includes(t.typography.bodyFont)) issues.push({ level: "error", path: "typography.bodyFont", message: `${t.typography.bodyFont} is not installed.` });
   if (t.typography.baseSize < 24) issues.push({ level: "warning", path: "typography.baseSize", message: "Body text under 24px on a 1920px canvas is hard to read when projected." });

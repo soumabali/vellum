@@ -5,6 +5,7 @@ import { useAuth } from "../App";
 import { ActionMenu, Icon, useConfirm } from "../ui";
 import fonts from "../../shared/fonts.generated.json";
 import motion from "../../shared/registry/motion.json";
+import { BACKGROUND_IDS, CARD_FILL_GROUPS, CARD_STYLE_IDS, FREEFORM_CARD_VARIANTS } from "../../shared/designKnobs";
 
 const FONT_NAMES = Object.keys(fonts);
 type T = any;
@@ -164,6 +165,7 @@ export function DesignSystemEditor() {
           <div className="two"><Sel path="images.overlay" label="Image overlay" options={["none", "gradient", "tint"]} /><Check path="images.grayscale" label="Grayscale images" /></div>
           <Num path="images.radius" label="Image radius" min={0} max={48} />
         </section>
+        <UsageSection tokens={tokens} up={up} />
         <section><h4>Slide chrome & background</h4>
           <div className="two"><Check path="chrome.pageNumbers" label="Page numbers" /><Check path="chrome.progressBar" label="Progress bar" /></div>
           <label>Footer text<input value={tokens.chrome.footerText} maxLength={80} onChange={(e) => up("chrome.footerText", e.target.value)} placeholder="e.g. Confidential · Acme" /></label>
@@ -196,5 +198,79 @@ export function DesignSystemEditor() {
       </div>
     {confirmNode}
     </div>
+  );
+}
+
+const get = (o: any, path: string) => path.split(".").reduce((x, k) => (x == null ? undefined : x[k]), o);
+const BG_LABEL: Record<string, string> = { default: "Default", surface: "Surface", accent: "Accent", inverse: "Inverse (light on dark themes)", gradient: "Gradient", aurora: "Aurora", dots: "Dots", grid: "Grid", image: "Image" };
+
+/**
+ * Optional design-system limits (tokens.usage) and component presets (tokens.presets). Empty = Vellum's house style.
+ * Blank fields are removed on save, so clearing everything leaves the design system exactly as before.
+ */
+function UsageSection({ tokens, up }: { tokens: any; up: (path: string, v: unknown) => void }) {
+  const allowed: string[] = tokens.usage?.backgrounds ?? [...BACKGROUND_IDS];
+  const blocked: string[] = tokens.usage?.blockedCardFills ?? [];
+  const toggleBg = (b: string, on: boolean) => {
+    const next = on ? [...new Set([...allowed, b])] : allowed.filter((x) => x !== b);
+    if (!next.length) return;
+    up("usage.backgrounds", next.length === BACKGROUND_IDS.length ? undefined : BACKGROUND_IDS.filter((x) => next.includes(x)));
+  };
+  const toggleFill = (g: string, on: boolean) => { const next = on ? [...new Set([...blocked, g])] : blocked.filter((x) => x !== g); up("usage.blockedCardFills", next.length ? next : undefined); };
+  const NumIn = ({ path, label, min, max, placeholder }: { path: string; label: string; min: number; max: number; placeholder?: string }) => {
+    const v = get(tokens, path);
+    return <label>{label}<input type="number" min={min} max={max} value={v ?? ""} placeholder={placeholder ?? "No limit"} onChange={(e) => { const n = e.target.value === "" ? undefined : Math.max(min, Math.min(max, Math.round(Number(e.target.value)))); up(path, n); }} /></label>;
+  };
+  const Pick = ({ path, label, options }: { path: string; label: string; options: readonly string[] }) => {
+    const v = get(tokens, path);
+    return <label>{label}<select value={v === undefined ? "" : String(v)} onChange={(e) => up(path, e.target.value === "" ? undefined : e.target.value === "true" ? true : e.target.value === "false" ? false : e.target.value)}>
+      <option value="">Vellum default</option>{options.map((o) => <option key={o} value={o}>{o}</option>)}</select></label>;
+  };
+  const active = !!(tokens.usage || tokens.presets);
+  return (
+    <section className="usage-section"><h4><span className="row">Usage limits & presets {active ? <span className="pill accent">On</span> : <span className="pill">Off</span>}</span></h4>
+      <p className="muted small">Optional. Leave everything as is for Vellum's expressive house style. What you set here wins over it: the AI is told, the renderer enforces backgrounds and card fills, and the studio's design check measures decks against it.</p>
+      <div><span className="muted small">Allowed slide backgrounds</span>
+        <div className="usage-grid">{BACKGROUND_IDS.map((b) => <label key={b} className="check"><input type="checkbox" checked={allowed.includes(b)} onChange={(e) => toggleBg(b, e.target.checked)} />{BG_LABEL[b]}</label>)}</div></div>
+      <div><span className="muted small">Max slides per deck</span>
+        <div className="limit-grid">{allowed.filter((b) => b !== "default").map((b) => <NumIn key={b} path={`usage.backgroundLimits.${b}`} label={BG_LABEL[b].split(" (")[0]} min={0} max={60} />)}</div></div>
+      <div><span className="muted small">Block solid card fills</span>
+        <div className="usage-grid">{CARD_FILL_GROUPS.map((g) => <label key={g} className="check"><input type="checkbox" checked={blocked.includes(g)} onChange={(e) => toggleFill(g, e.target.checked)} />{{ accent: "Accent", inverse: "Inverse", chart: "Chart colors" }[g]}</label>)}</div></div>
+      <div><span className="muted small">Design check targets</span>
+        <div className="limit-grid">
+          <NumIn path="usage.maxAccentFills" label="Accent fills / deck" min={0} max={60} placeholder="2" />
+          <NumIn path="usage.maxEqualCards" label="Equal cards / slide" min={2} max={12} placeholder="5" />
+          <NumIn path="usage.maxLayoutRepeats" label="Same layout / deck" min={1} max={20} placeholder="1-2" />
+          <NumIn path="usage.maxWordsPerSlide" label="Words / slide" min={20} max={400} placeholder="80" />
+          <NumIn path="usage.maxBackgroundKinds" label="Backgrounds / deck" min={1} max={9} placeholder="4" />
+        </div></div>
+      <details className="presets-box"><summary>Component presets</summary>
+        <p className="muted small">Defaults the renderer applies when a slide leaves the field out. They never cut content; item limits show up in the design check.</p>
+        <div className="limit-grid">
+          <Pick path="presets.kpi.variant" label="KPI layout" options={["cards", "plain"]} />
+          <Pick path="presets.kpi.cards" label="KPI cards" options={CARD_STYLE_IDS} />
+          <Pick path="presets.kpi.tone" label="KPI number color" options={["accent", "default", "muted", "c1", "c2", "c3", "c4", "c5", "c6"]} />
+          <NumIn path="presets.kpi.maxItems" label="KPIs max" min={1} max={4} />
+          <Pick path="presets.comparison.variant" label="Comparison" options={["cards", "split"]} />
+          <Pick path="presets.comparison.background" label="Comparison background" options={BACKGROUND_IDS.filter((b) => b !== "image")} />
+          <NumIn path="presets.comparison.maxPoints" label="Points per side max" min={2} max={8} />
+          <Pick path="presets.process.visual" label="Process visual" options={["steps", "flow"]} />
+          <Pick path="presets.process.direction" label="Process direction" options={["row", "column"]} />
+          <Pick path="presets.process.numbered" label="Numbered steps" options={["true", "false"]} />
+          <NumIn path="presets.process.maxItems" label="Steps max" min={2} max={8} />
+          <Pick path="presets.timeline.variant" label="Timeline" options={["horizontal", "vertical"]} />
+          <NumIn path="presets.timeline.maxItems" label="Timeline steps max" min={3} max={6} />
+          <Pick path="presets.callout.variant" label="Focal card look" options={FREEFORM_CARD_VARIANTS} />
+          <Pick path="presets.callout.tone" label="Focal card color" options={["default", "surface", "soft", "accent", "inverse"]} />
+          <Pick path="presets.chart.variant" label="Chart layout" options={["side", "wide"]} />
+          <NumIn path="presets.chart.maxSeries" label="Chart series max" min={1} max={6} />
+          <Pick path="presets.cards.variant" label="Card variant" options={FREEFORM_CARD_VARIANTS} />
+          <Pick path="presets.cards.style" label="Card style (fixed layouts)" options={CARD_STYLE_IDS} />
+          <Pick path="presets.cards.columns" label="Columns variant" options={["cards", "plain", "filled"]} />
+          <NumIn path="presets.cards.maxItems" label="Cards max" min={2} max={8} />
+        </div>
+      </details>
+      {active && <div className="row"><button type="button" className="ghost small" onClick={() => { up("usage", undefined); up("presets", undefined); }}>Clear limits & presets</button></div>}
+    </section>
   );
 }

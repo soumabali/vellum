@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PresetsSchema, UsageSchema, pruneEmpty } from "./designKnobs";
 
 const hex = z.string().regex(/^#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})$/, "Use a hex color like #1a2b3c");
 
@@ -67,6 +68,9 @@ export const DesignTokensSchema = z.object({
     texture: z.enum(["none", "grain", "dots", "grid", "glow"]),
     accentSlides: z.boolean(), // section/closing slides use the accent color as background
   }),
+  // Optional, design-system-owned (see designKnobs.ts). Absent = Vellum's house style, unchanged.
+  usage: UsageSchema.optional(),
+  presets: PresetsSchema.optional(),
 });
 export type DesignTokens = z.infer<typeof DesignTokensSchema>;
 
@@ -143,7 +147,14 @@ export function deepMerge(base: unknown, patch: unknown): unknown {
 export function normalizeTokens(input: unknown): DesignTokens {
   const merged = deepMerge(DEFAULT_TOKENS, input ?? {});
   const parsed = DesignTokensSchema.safeParse(merged);
-  return parsed.success ? parsed.data : DEFAULT_TOKENS;
+  if (!parsed.success) return DEFAULT_TOKENS;
+  const t = parsed.data;
+  for (const k of ["usage", "presets"] as const) {
+    if (!(k in t)) continue;
+    const p = pruneEmpty(t[k]);
+    if (p === undefined) delete t[k]; else (t as Record<string, unknown>)[k] = p;
+  }
+  return t;
 }
 
 export function luminance(hexColor: string): number {

@@ -18,6 +18,8 @@ import { AiNotConfigured, maybeSummarize, runChat } from "../ai/run";
 import { AiError } from "../ai/adapter";
 import { createDb } from "../db";
 import { visibleTo } from "./designSystems";
+import { deckDesign } from "../services/deckDesign";
+import { checkDeck } from "../../shared/designUsage";
 
 export const presentations = new Hono<AppEnv>();
 /** Snapshots are keyed by deck id so renames never move objects. Older decks keep their stored publishedKey. */
@@ -65,7 +67,7 @@ presentations.post("/", async (c) => {
   const tokens = normalizeTokens(ds.tokens); // snapshot: later edits to the system never change this deck
   const doc = emptyDocument(body.data.title);
   const shortId = newShortId();
-  const [p] = await db.insert(schema.presentations).values({ userId: user.id, designSystemId: ds.id, designSnapshot: tokens, title: doc.title, slug: makeSlug(doc.title, shortId), shortId, document: doc, revision: 0 }).returning();
+  const [p] = await db.insert(schema.presentations).values({ userId: user.id, designSystemId: ds.id, designSnapshot: tokens, designVersion: ds.activeVersion, title: doc.title, slug: makeSlug(doc.title, shortId), shortId, document: doc, revision: 0 }).returning();
   await commitRevision(db, p, doc, tokens, "create", { label: `Created from "${ds.name}"` });
   return c.json({ presentation: { ...p, revision: 1 } });
 });
@@ -88,8 +90,13 @@ async function full(c: { var: AppEnv["Variables"]; env: AppEnv["Bindings"] }, id
   ]);
   const { chatSummary, passwordHash, ...rest } = p;
   const contentUrl = p.sourceKind === "html" && p.uploadId ? await signedContentUrl(c.env, p.uploadId) : null;
+  const doc = upgraded(p.document);
+  const tokens = normalizeTokens(p.designSnapshot);
+  const { rules: _rules, ...design } = await deckDesign(db, p);
+  let consistency = null;
+  try { if (p.sourceKind !== "html") consistency = checkDeck(doc as ReturnType<typeof migrateDocument>, tokens); } catch { consistency = null; }
   const presentation = {
-    ...rest, status: p.deletedAt ? "deleted" : p.status, document: upgraded(p.document), designSnapshot: normalizeTokens(p.designSnapshot), hasSummary: !!chatSummary,
+    ...rest, status: p.deletedAt ? "deleted" : p.status, document: doc, designSnapshot: tokens, hasSummary: !!chatSummary, design, consistency,
     hasPassword: !!passwordHash, publicPath: `/p/${p.slug}`, slugName: p.shortId && p.slug.endsWith(`-${p.shortId}`) ? p.slug.slice(0, -p.shortId.length - 1) : p.slug, contentUrl,
   };
   return { presentation, messages: messages.filter((m) => m.role === "user" || m.role === "assistant"), files, revisions: { current: p.revision, ...bounds } };
@@ -125,8 +132,9 @@ presentations.post("/:id/duplicate", async (c) => {
     catch (e) { if (e instanceof UploadError) return c.json({ error: e.message }, 409); throw e; }
   }
   const shortId = newShortId();
+  const sourceDesign = await deckDesign(db, p);
   const [copy] = await db.insert(schema.presentations).values({
-    userId: user.id, designSystemId: p.designSystemId, designSnapshot: tokens, title, slug: makeSlug(title, shortId), shortId, description: p.description,
+    userId: user.id, designSystemId: p.designSystemId, designSnapshot: tokens, designVersion: sourceDesign.version, title, slug: makeSlug(title, shortId), shortId, description: p.description,
     document: doc, revision: 0, sourceKind: p.sourceKind, uploadId, status: "draft", passwordHash: null, passwordVersion: 0,
   }).returning();
   await commitRevision(db, copy, doc, tokens, "create", { label: `Duplicated from "${p.title}"` });
@@ -234,7 +242,7 @@ presentations.post("/:id/restore", async (c) => {
 });
 
 // ---- chat ----
-const Chat = z.object({ text: z.string().trim().min(1).max(MAX_MESSAGE_CHARS), activeSlideIds: z.array(z.string().max(40)).max(20).optional(), images: z.array(z.string().max(4_000_000)).max(2).optional() });
+const Chat = z.object({ text: z.string().trim().min(1).max(MAX_MESSAGE_CHARS), activeSlideIds: z.array(z.string().max(40)).max(20).optional(), images: z.array(z.string().max(4_000_000)).max(2).optional(), fixConsistency: z.boolean().optional() });
 presentations.post("/:id/chat", async (c) => {
   const { db, user } = c.var;
   const p = await getOwned(db, user.id, c.req.param("id"));
@@ -247,7 +255,7 @@ presentations.post("/:id/chat", async (c) => {
   if (!body.success) return c.json({ error: "Invalid request" }, 400);
   const images = (body.data.images ?? []).filter((u) => /^data:image\/(png|jpeg|webp);base64,/.test(u));
   try {
-    const r = await runChat(db, c.env, user, p, { text: body.data.text, activeSlideIds: body.data.activeSlideIds, imageDataUrls: images });
+    const r = await runChat(db, c.env, user, p, { text: body.data.text, activeSlideIds: body.data.activeSlideIds, imageDataUrls: images, fixConsistency: body.data.fixConsistency });
     // Background: fold older turns into the running summary. Uses its own connection because the
     // request's connection is closed as soon as the response is sent.
     const env = c.env;
@@ -296,6 +304,34 @@ presentations.post("/:id/convert", async (c) => {
   }
 });
 
+// ---- design system: consistency report and "apply latest version" ----
+/** Deterministic deck consistency report (no AI), measured against the deck's design-system limits and presets. */
+presentations.get("/:id/consistency", async (c) => {
+  const p = await getOwned(c.var.db, c.var.user.id, c.req.param("id"));
+  if (!p) return c.json({ error: "Not found" }, 404);
+  if (p.sourceKind === "html") return c.json({ error: "Uploaded HTML decks are not checked. Convert the deck first." }, 400);
+  return c.json({ consistency: checkDeck(migrateDocument(p.document), normalizeTokens(p.designSnapshot)) });
+});
+
+/**
+ * Owner only: re-snapshot the deck's design tokens from its design system's ACTIVE version (and follow that version's
+ * rules). Slide content is untouched. One revision, so Undo restores the previous snapshot and version.
+ */
+presentations.post("/:id/apply-design", async (c) => {
+  const { db, user } = c.var;
+  if (c.var.impersonator) return c.json({ error: "Not available while viewing as another user." }, 403);
+  const p = await getOwned(db, user.id, c.req.param("id"));
+  if (!p) return c.json({ error: "Not found" }, 404);
+  if (!p.designSystemId) return c.json({ error: "This deck is not linked to a design system." }, 400);
+  const [ds] = await db.select().from(schema.designSystems).where(and(eq(schema.designSystems.id, p.designSystemId), visibleTo(user.id))).limit(1);
+  if (!ds) return c.json({ error: "The design system is no longer available." }, 404);
+  const before = await deckDesign(db, p);
+  if (!before.inferred && before.version === ds.activeVersion) return c.json({ error: `This deck already uses v${ds.activeVersion}.` }, 409);
+  const tokens = normalizeTokens(ds.tokens);
+  const revision = await commitRevision(db, p, migrateDocument(p.document), tokens, "manual", { label: `Applied design system "${ds.name}" v${ds.activeVersion}`, designVersion: ds.activeVersion });
+  return c.json({ applied: { version: ds.activeVersion, previousVersion: before.version, revision, previousRevision: p.revision }, ...(await full(c, p.id)) });
+});
+
 // ---- revisions: undo / redo / restore / checkpoint ----
 async function move(c: Context<AppEnv>, delta: number) {
   const { db, user } = c.var;
@@ -322,7 +358,7 @@ presentations.post("/:id/revisions/:rev/restore", async (c) => {
   if (!p) return c.json({ error: "Not found" }, 404);
   const [r] = await db.select().from(schema.presentationRevisions).where(and(eq(schema.presentationRevisions.presentationId, p.id), eq(schema.presentationRevisions.revision, Number(c.req.param("rev"))))).limit(1);
   if (!r) return c.json({ error: "Revision not found" }, 404);
-  await commitRevision(db, p, migrateDocument(r.document), normalizeTokens(r.designSnapshot), "restore", { label: `Restored revision ${r.revision}` });
+  await commitRevision(db, p, migrateDocument(r.document), normalizeTokens(r.designSnapshot), "restore", { label: `Restored revision ${r.revision}`, designVersion: r.designVersion });
   return c.json(await full(c, p.id));
 });
 
