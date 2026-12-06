@@ -6,6 +6,7 @@ import { schema } from "../db";
 import { DESIGN_PRESETS, DesignTokensSchema, normalizeTokens } from "../../shared/tokens";
 import { demoDocument } from "../../shared/demo";
 import { renderPresentation } from "../services/render";
+import { activateVersion, addVersion, discardDraft, listVersions, recordCreate, getVersion } from "../services/dsVersions";
 
 export const designSystems = new Hono<AppEnv>();
 
@@ -16,7 +17,7 @@ export const visibleTo = (userId: string) => or(eq(schema.designSystems.userId, 
 
 designSystems.get("/", async (c) => {
   const rows = await c.var.db.select().from(schema.designSystems).where(visibleTo(c.var.user.id)).orderBy(desc(schema.designSystems.updatedAt));
-  return c.json({ designSystems: rows.map((r) => ({ ...r, owned: r.userId === c.var.user.id })) });
+  return c.json({ designSystems: rows.map((r) => ({ ...r, owned: r.userId === c.var.user.id, ...(r.userId === c.var.user.id ? {} : { templateSourceId: null, draftVersion: null }) })) });
 });
 
 designSystems.get("/presets", (c) => c.json({ presets: DESIGN_PRESETS.map((p, i) => ({ index: i, ...p })) }));
@@ -29,6 +30,7 @@ designSystems.post("/", async (c) => {
   const tokens = body.data.tokens ? DesignTokensSchema.safeParse(body.data.tokens) : { success: true as const, data: preset.tokens };
   if (!tokens.success) return c.json({ error: "Invalid tokens" }, 400);
   const [row] = await c.var.db.insert(schema.designSystems).values({ userId: c.var.user.id, name: body.data.name, description: body.data.description ?? preset.description, tokens: tokens.data }).returning();
+  await recordCreate(c.var.db, row, "create");
   return c.json({ designSystem: row });
 });
 
@@ -38,7 +40,8 @@ designSystems.get("/:id", async (c) => {
   const [row] = await c.var.db.select().from(schema.designSystems).where(and(eq(schema.designSystems.id, id), visibleTo(c.var.user.id))).limit(1);
   if (!row) return c.json({ error: "Not found" }, 404);
   const assets = await c.var.db.select().from(schema.designSystemAssets).where(and(eq(schema.designSystemAssets.designSystemId, id), eq(schema.designSystemAssets.userId, row.userId)));
-  return c.json({ designSystem: { ...row, tokens: normalizeTokens(row.tokens), owned: row.userId === c.var.user.id }, assets });
+  const owned = row.userId === c.var.user.id;
+  return c.json({ designSystem: { ...row, tokens: normalizeTokens(row.tokens), owned, ...(owned ? {} : { templateSourceId: null, draftVersion: null }) }, assets });
 });
 
 const Update = z.object({ name: z.string().trim().min(1).max(80).optional(), description: z.string().max(300).optional(), tokens: z.unknown().optional() });
@@ -47,17 +50,50 @@ designSystems.put("/:id", async (c) => {
   if (!isUuid(id)) return c.json({ error: "Not found" }, 404);
   const body = Update.safeParse(await c.req.json().catch(() => ({})));
   if (!body.success) return c.json({ error: body.error.issues[0].message }, 400);
-  const patch: Partial<typeof schema.designSystems.$inferInsert> = { updatedAt: new Date() };
-  if (body.data.name) patch.name = body.data.name;
-  if (body.data.description !== undefined) patch.description = body.data.description;
+  const [cur] = await c.var.db.select().from(schema.designSystems).where(own(c.var.user.id, id)).limit(1);
+  if (!cur) return c.json({ error: "Not found" }, 404);
+  let tokens = cur.tokens;
   if (body.data.tokens !== undefined) {
     const t = DesignTokensSchema.safeParse(body.data.tokens);
     if (!t.success) return c.json({ error: t.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") }, 400);
-    patch.tokens = t.data;
+    tokens = t.data;
   }
-  const [row] = await c.var.db.update(schema.designSystems).set(patch).where(own(c.var.user.id, id)).returning();
+  // Every save from the app is a new active version (history + restore); a pending MCP draft stays pending.
+  const r = await addVersion(c.var.db, cur, { name: body.data.name || cur.name, description: body.data.description ?? cur.description, tokens, rules: cur.rules }, { source: "app", activate: true, createdBy: "Vellum app" });
+  return c.json({ designSystem: r.designSystem });
+});
+
+const ownedRow = async (c: { var: AppEnv["Variables"] }, id: string) => {
+  if (!isUuid(id)) return null;
+  const [row] = await c.var.db.select().from(schema.designSystems).where(own(c.var.user.id, id)).limit(1);
+  return row ?? null;
+};
+designSystems.get("/:id/versions", async (c) => {
+  const ds = await ownedRow(c, c.req.param("id"));
+  if (!ds) return c.json({ error: "Not found" }, 404);
+  const versions = await listVersions(c.var.db, ds);
+  return c.json({ activeVersion: ds.activeVersion, draftVersion: ds.draftVersion, versions: versions.map((v) => ({ ...v, tokens: normalizeTokens(v.tokens) })) });
+});
+designSystems.post("/:id/versions/:v/activate", async (c) => {
+  const ds = await ownedRow(c, c.req.param("id"));
+  const v = Number(c.req.param("v"));
+  if (!ds || !Number.isInteger(v)) return c.json({ error: "Not found" }, 404);
+  const r = await activateVersion(c.var.db, ds, v);
+  if (!r) return c.json({ error: "Version not found" }, 404);
+  return c.json({ designSystem: r.designSystem, restored: r.restored });
+});
+designSystems.post("/:id/draft/discard", async (c) => {
+  const ds = await ownedRow(c, c.req.param("id"));
+  if (!ds) return c.json({ error: "Not found" }, 404);
+  return c.json({ designSystem: await discardDraft(c.var.db, ds) });
+});
+designSystems.get("/:id/versions/:v", async (c) => {
+  const ds = await ownedRow(c, c.req.param("id"));
+  const v = Number(c.req.param("v"));
+  if (!ds || !Number.isInteger(v)) return c.json({ error: "Not found" }, 404);
+  const row = await getVersion(c.var.db, ds, v);
   if (!row) return c.json({ error: "Not found" }, 404);
-  return c.json({ designSystem: row });
+  return c.json({ version: { ...row, tokens: normalizeTokens(row.tokens) } });
 });
 
 designSystems.delete("/:id", async (c) => {

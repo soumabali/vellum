@@ -1,6 +1,6 @@
 // Generates src/client/ui/icons.gen.ts from lucide-static (ISC) for the app UI. Re-run after editing NAMES.
 import fs from "node:fs";
-const NAMES = ["layout-list","copy-plus","download","printer","arrow-left","undo-2","redo-2","save","play","link","share-2","message-square","columns-2","presentation","sun","moon","monitor","search","plus","upload","file-text","image","image-plus","x","chevron-left","chevron-right","layers","palette","settings","shield","log-out","eye","eye-off","lock","trash-2","rotate-ccw","arrow-up","arrow-down","triangle-alert","circle-check","info","maximize","panel-left-close","panel-left-open","user","copy","refresh-cw","file-up","circle-alert","bookmark-check","square-pen","house","ellipsis"];
+const NAMES = ["plug","key-round","history","globe","check","sparkles","layout-list","copy-plus","download","printer","arrow-left","undo-2","redo-2","save","play","link","share-2","message-square","columns-2","presentation","sun","moon","monitor","search","plus","upload","file-text","image","image-plus","x","chevron-left","chevron-right","layers","palette","settings","shield","log-out","eye","eye-off","lock","trash-2","rotate-ccw","arrow-up","arrow-down","triangle-alert","circle-check","info","maximize","panel-left-close","panel-left-open","user","copy","refresh-cw","file-up","circle-alert","bookmark-check","square-pen","house","ellipsis"];
 const out = {};
 for (const n of NAMES) {
   const svg = fs.readFileSync(`node_modules/lucide-static/icons/${n}.svg`, "utf8");

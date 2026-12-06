@@ -60,6 +60,9 @@ npm run mock:openai &      # in another terminal, with npm run dev running
 node scripts/e2e-accounts.mjs  # 94 checks: open registration, rate limits, roles, admin, impersonation read-only + expiry,
                                # audit log, draft/public/password/trash, unlock cookie, slug redirects, OG meta,
                                # HTML upload + sandbox origin CSP, ingest preview/approve/promote, insight notes, convert
+node scripts/e2e-mcp.mjs   # 130 checks: MCP + OAuth 2.1 end to end with the official MCP SDK client (discovery, DCR, PKCE,
+                           # consent, tools, strict schemas, drafts/versions, previews + expiry, scopes, revocation, refresh
+                           # rotation/reuse, rate limits, impersonation block, least privilege, admin make-global, audit)
 node scripts/e2e-pt7.mjs   # 57 checks: per-user theme, duplicate, HTML/PDF export (incl. uploaded decks), always-dark public pages,
                            # server-side scope widening (needs dev + dev:content + mock:openai)
 node scripts/e2e.mjs       # 70 end-to-end checks: auth, settings test, design system, snapshot,
@@ -334,6 +337,25 @@ Owner only, no AI tokens, blocked while impersonating.
 - `GET /api/presentations/:id/export/html`: one self-contained `.html` (fonts and images inlined as data URIs; public https images are fetched best-effort with short timeouts and size caps, private/internal hosts are never fetched, failures stay linked). Uploaded decks export their stored copy with every uploaded asset re-inlined.
 - `GET /api/presentations/:id/export/pdf`: the same file plus an auto-print script, served under a sandboxed CSP. The deck's print stylesheet gives one 1920x1080 (16:9) slide per page; the browser's print dialog produces the PDF. Not offered for uploaded-HTML decks (no known slide structure).
 - A single export is capped at 60 MB.
+
+## MCP server (ChatGPT, Claude, Cursor)
+
+Each user can build and refine **their own** design systems from an MCP client, using Vellum's design guidelines; previews are rendered by the real renderer.
+
+- **Endpoint:** `POST https://<host>/mcp`, Streamable HTTP (stateless, JSON responses, no session ids; GET/DELETE → 405). Protocol versions 2024-11-05 … 2025-11-25. The legacy HTTP+SSE transport is not offered.
+- **Auth:** OAuth 2.1 authorization code + PKCE (S256 only), public clients. Discovery: `/.well-known/oauth-protected-resource[/mcp]` (resource = `https://<host>/mcp`) and `/.well-known/oauth-authorization-server` (issuer = origin, `iss` on every redirect, DCR at `/oauth/register`, Client ID Metadata Documents supported, token `/oauth/token`, revoke `/oauth/revoke`). The `resource` parameter is checked on authorize and token requests and bound to the grant. Unauthenticated calls get `401` + `WWW-Authenticate: Bearer resource_metadata=…`.
+- **Consent:** `/oauth/authorize` is an SPA page (sign in with the normal Vellum account, then Allow/Cancel; the user can narrow to read-only). Blocked while impersonating. It states that admins can see design systems.
+- **Tokens:** opaque, only `sha256` stored. Access 1 h (`vlm_at_…`), refresh 30 days with rotation and reuse detection (`vlm_rt_…`), personal access tokens (`vlm_pat_…`, 7/30/90/365 days, shown once) from Settings › Connected apps / MCP. Scopes: `design_systems:read`, `design_systems:write`. Revoking a grant kills its tokens. Disabled users' tokens stop working.
+- **Least privilege:** every tool filters `user_id = token user AND vellum_owned = false`. No admin powers via MCP (admins only see their own systems there).
+- **Tools:** `get_guidelines`, `list_design_systems`, `get_design_system`, `list_versions`, `create_design_system`, `update_design_system`, `validate_design_system`, `preview_design_system`, `list_insights` (anonymised aggregates), `search`, `fetch`. Read tools carry `readOnlyHint: true`. Resources `vellum://guidelines[/topic]`, prompt `build_design_system`. Guidelines come from `src/shared/guidelines.ts` (registries + curated text, never internal prompts).
+- **Schemas & limits:** strict zod schemas (`src/shared/dsSchema.ts`) → JSON Schema with `additionalProperties: false`; hex colors, enums and numeric ranges only; logo URLs can't be set; fonts mapped to installed families (`closestFont`, reported in `notes`); rules lists ≤ 12 × 240 chars, ≤ 20 components; 64 KB body; ≤ 100 design systems per user.
+- **Versions:** `design_system_versions` keeps every version (backfilled v1 for existing rows). The `design_systems` row is always the **active** version. MCP create → v1 active; MCP update → new **draft** version (built on the newest) that decks don't use until the owner activates it in the editor (Activate / Discard / Preview / Restore any version). App saves create active versions.
+- **Previews:** `/preview/ds/:id/:exp/:sig` (HMAC with `deriveKey(APP_ENCRYPTION_KEY, "vellum-mcp-preview-v1")` over id + owner + expiry, 30 minutes). Always shows the newest version, `?compare=1` puts it next to the previous one (the active version while a draft is pending). Wrapper has no scripts; slides render in `sandbox="allow-scripts"` frames served with `CSP: sandbox allow-scripts`.
+- **Rate limits (per token):** 120 requests/min (HTTP 429 + Retry-After), 30 writes/min, 20 previews/10 min; token endpoint 60/min per IP, registration 20/h per IP.
+- **Audit:** `mcp.grant`, `mcp.grant.revoke`, `mcp.pat.create`, `mcp.pat.revoke`, `mcp.denied`, `mcp.tool.<name>` in `audit_log` (Admin › Audit log › filter "MCP").
+- **Admin:** Admin › Design systems lists every user's systems (origin, drafts, versions, preview). **Make global** creates a Vellum-owned copy (owned by the acting admin, `vellum_owned`, `template_source_id`); the owner's original gets a "Used as a Vellum template" badge, and their later edits/deletion don't touch the copy.
+- **Connect ChatGPT:** ChatGPT (web) › Settings › Apps/Plugins › + › *Add custom MCP server* → name "Vellum", URL `https://<host>/mcp`, authentication OAuth (no client id/secret) → accept the warning → create → sign in to Vellum and Allow. Needs a ChatGPT plan with custom MCP servers (Business/Enterprise/Edu for write actions; Pro read/fetch).
+- **Other clients:** any remote-MCP client with OAuth, or `Authorization: Bearer vlm_pat_…`.
 
 ## App UI: Intelligent Minimalism v2.0
 

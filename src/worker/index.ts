@@ -11,6 +11,10 @@ import { settings } from "./routes/settings";
 import { designSystems } from "./routes/designSystems";
 import { presentations } from "./routes/presentations";
 import { assetCatalog, searchAssets } from "./services/assets";
+import { oauth } from "./mcp/oauth";
+import { mcp } from "./mcp/server";
+import { preview } from "./mcp/preview";
+import { mcpSettings, oauthConsent } from "./routes/mcp";
 
 const app = new Hono<AppEnv>();
 
@@ -46,6 +50,18 @@ app.get("/media/*", async (c) => {
   return new Response(obj.body, { headers: { "content-type": obj.httpMetadata?.contentType ?? "application/octet-stream", "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" } });
 });
 
+// ---- MCP server (bearer tokens only, no cookies) + OAuth authorization server + signed previews ----
+const oauthRoutes = new Hono<AppEnv>();
+oauthRoutes.use("*", async (c, next) => {
+  const { db, client } = createDb(c.env);
+  c.set("db", db);
+  try { await next(); } finally { c.executionCtx.waitUntil(client.end({ timeout: 5 }).catch(() => {})); }
+});
+oauthRoutes.route("/", oauth);
+for (const p of ["/.well-known/*", "/oauth/register", "/oauth/token", "/oauth/revoke"]) app.all(p, (c) => oauthRoutes.fetch(c.req.raw, c.env, c.executionCtx));
+app.route("/mcp", mcp);
+app.route("/preview", preview);
+
 // ---- API ----
 const api = new Hono<AppEnv>();
 api.use("*", sameOrigin);
@@ -63,6 +79,8 @@ api.route("/ingests", ingests);
 api.route("/settings", settings);
 api.route("/design-systems", designSystems);
 api.route("/presentations", presentations);
+api.route("/oauth", oauthConsent);
+api.route("/mcp", mcpSettings);
 api.get("/assets/catalog", async (c) => c.json(await assetCatalog(c.var.db)));
 api.get("/assets/search", async (c) => c.json({ assets: (await searchAssets(c.var.db, c.req.query("q") ?? "", c.req.query("kind"), 80)).map(({ payload, ...a }) => a) }));
 api.post("/media", async (c) => {

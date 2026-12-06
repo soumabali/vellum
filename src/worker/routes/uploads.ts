@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { recordCreate } from "../services/dsVersions";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import type { AppEnv } from "../env";
@@ -123,6 +124,7 @@ ingests.post("/:id/approve", async (c) => {
     userId: c.var.user.id, name: body.data.name ?? prop.name, description: (body.data.description ?? prop.description ?? "").slice(0, 300), tokens: t.data,
     visibility: "private", source: "ingest", rules: prop.rules ?? {},
   }).returning();
+  await recordCreate(c.var.db, ds, "ingest");
   await c.var.db.update(schema.designIngests).set({ status: "approved", designSystemId: ds.id }).where(eq(schema.designIngests.id, row.ingest.id));
   return c.json({ designSystem: ds });
 });

@@ -69,10 +69,10 @@ export function shareMeta(p: Pres, url: string, locked: boolean) {
   return { title, description, tags };
 }
 
-const baseHeaders = (cache: string) => ({ "content-type": "text/html; charset=utf-8", "cache-control": cache, "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "x-robots-tag": NOINDEX });
+export const baseHeaders = (cache: string) => ({ "content-type": "text/html; charset=utf-8", "cache-control": cache, "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "x-robots-tag": NOINDEX });
 /** Server-rendered public pages (unlock, not available) use the Vellum v2 tokens; always dark (Wayan's call: the public brand doesn't follow the OS), no JS.
  *  Values mirror src/client/theme/tokens.json. Generated decks are never styled by this. */
-const PUBLIC_PAGE_CSS = `@font-face{font-family:Geist;src:url(/fonts/app/geist-400-normal.woff2) format("woff2");font-weight:400;font-display:swap}
+export const PUBLIC_PAGE_CSS = `@font-face{font-family:Geist;src:url(/fonts/app/geist-400-normal.woff2) format("woff2");font-weight:400;font-display:swap}
 @font-face{font-family:Geist;src:url(/fonts/app/geist-600-normal.woff2) format("woff2");font-weight:600;font-display:swap}
 @font-face{font-family:"Space Grotesk";src:url(/fonts/space-grotesk-600-normal.woff2) format("woff2");font-weight:600;font-display:swap}
 :root{color-scheme:dark;--bg:#141416;--surface:#1C1C1F;--border:#303034;--control:#71717A;--text:#EDEDEF;--muted:#A1A1AA;--primary:#F5C518;--onprimary:#09090B;--focus:#F5C518;--danger:#F87171}
@@ -91,8 +91,8 @@ button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .err{margin:0 0 16px;padding:10px 12px;border-radius:8px;border:1px solid var(--danger);color:var(--text);font-size:14px}
 footer{font-size:12px;color:var(--muted)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}`;
-const MARK_SVG = `<svg width="28" height="28" viewBox="0 0 64 64" role="img" aria-label="Vellum"><path d="M4 9H18L32 43H21Z" fill="#F5C518"/><path d="M60 9H46L27 43L33 55Z" fill="#F5C518"/><path d="M43 9H34L27 25L32 37Z" fill="#C99408"/></svg>`;
-const DECK_CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' https: data:; connect-src 'none'; base-uri 'none'; form-action 'none'";
+export const MARK_SVG = `<svg width="28" height="28" viewBox="0 0 64 64" role="img" aria-label="Vellum"><path d="M4 9H18L32 43H21Z" fill="#F5C518"/><path d="M60 9H46L27 43L33 55Z" fill="#F5C518"/><path d="M43 9H34L27 25L32 37Z" fill="#C99408"/></svg>`;
+export const DECK_CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' https: data:; connect-src 'none'; base-uri 'none'; form-action 'none'";
 
 export function notFound() {
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name=robots content=noindex><title>Not available · Vellum</title><style>${PUBLIC_PAGE_CSS}</style><body><main>${MARK_SVG}<h1>This presentation is not available</h1><p>The link may be wrong, or the owner stopped sharing it.</p></main></body></html>`, { status: 404, headers: { ...baseHeaders("no-store"), "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'" } });

@@ -101,8 +101,34 @@ export const designSystems = pgTable("design_systems", {
   visibility: text("visibility").notNull().default("private"), // private | global (admin promotes)
   source: text("source").notNull().default("manual"), // manual | ingest
   rules: jsonb("rules").$type<Record<string, unknown>>().notNull().default({}), // inferred typography/layout rules, do/don't
+  // Versions (design_system_versions). The row's tokens/name/description/rules are always the ACTIVE version; new decks use it.
+  // MCP edits land as a draft version until the owner activates it in the app.
+  activeVersion: integer("active_version").notNull().default(1),
+  draftVersion: integer("draft_version"),
+  origin: text("origin").notNull().default("app"), // app | mcp (created from an MCP client)
+  // Admin "Make global" makes a Vellum-owned copy (vellumOwned, visibility global, templateSourceId = original).
+  vellumOwned: boolean("vellum_owned").notNull().default(false),
+  templateSourceId: uuid("template_source_id"),
+  // Set on the owner's original when an admin copied it as a Vellum template (badge in the app).
+  templateUsedAt: timestamp("template_used_at", { withTimezone: true }),
   ...timestamps,
 }, (t) => [index("design_systems_user_idx").on(t.userId)]);
+
+/** Full history of a design system. Never edited after insert; restore copies an old version into a new one. */
+export const designSystemVersions = pgTable("design_system_versions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  designSystemId: uuid("design_system_id").notNull().references(() => designSystems.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  version: integer("version").notNull(),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  tokens: jsonb("tokens").$type<Record<string, unknown>>().notNull(),
+  rules: jsonb("rules").$type<Record<string, unknown>>().notNull().default({}),
+  source: text("source").notNull(), // backfill | create | app | mcp | restore | ingest | template
+  createdBy: text("created_by").notNull().default(""), // e.g. MCP client name
+  note: text("note").notNull().default(""),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("ds_versions_uq").on(t.designSystemId, t.version), index("ds_versions_user_idx").on(t.userId)]);
 
 export const designSystemAssets = pgTable("design_system_assets", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -277,6 +303,61 @@ export const motionPresets = pgTable("motion_presets", {
   enabled: boolean("enabled").notNull().default(true),
   sortOrder: integer("sort_order").notNull().default(0),
 });
+
+// ---------- MCP / OAuth ----------
+/** OAuth clients: dynamic registration (random id) or a Client ID Metadata Document (id = https URL, cached). */
+export const oauthClients = pgTable("oauth_clients", {
+  id: text("id").primaryKey(),
+  kind: text("kind").notNull(), // dcr | cimd
+  name: text("name").notNull().default(""),
+  redirectUris: jsonb("redirect_uris").$type<string[]>().notNull().default([]),
+  metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
+  fetchedAt: timestamp("fetched_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Single-use authorization codes (hash only), 10 minutes. */
+export const oauthCodes = pgTable("oauth_codes", {
+  codeHash: text("code_hash").primaryKey(),
+  clientId: text("client_id").notNull(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  redirectUri: text("redirect_uri").notNull(),
+  codeChallenge: text("code_challenge").notNull(),
+  scopes: jsonb("scopes").$type<string[]>().notNull().default([]),
+  resource: text("resource").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** One per user consent to an OAuth client. Revoking it kills every token issued under it. */
+export const mcpGrants = pgTable("mcp_grants", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  clientId: text("client_id").notNull(),
+  clientName: text("client_name").notNull().default(""),
+  scopes: jsonb("scopes").$type<string[]>().notNull().default([]),
+  resource: text("resource").notNull(),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("mcp_grants_user_idx").on(t.userId)]);
+
+/** Access, refresh and personal access tokens. Only sha256(token) is stored. */
+export const mcpTokens = pgTable("mcp_tokens", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tokenHash: text("token_hash").notNull(),
+  kind: text("kind").notNull(), // access | refresh | pat
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  grantId: uuid("grant_id").references(() => mcpGrants.id, { onDelete: "cascade" }),
+  name: text("name").notNull().default(""),
+  scopes: jsonb("scopes").$type<string[]>().notNull().default([]),
+  lastFour: text("last_four").notNull().default(""),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("mcp_tokens_hash_uq").on(t.tokenHash), index("mcp_tokens_user_idx").on(t.userId), index("mcp_tokens_grant_idx").on(t.grantId)]);
 
 export type User = typeof users.$inferSelect;
 export type Presentation = typeof presentations.$inferSelect;

@@ -19,6 +19,7 @@ export function AuthPage() {
     finally { setBusy(false); }
   };
   const title = setup ? "Create the owner account" : mode === "login" ? "Sign in" : "Create account";
+  const connecting = location.pathname === "/oauth/authorize";
   const err = error ? `${id}-err` : undefined;
   return (
     <div className="auth">
@@ -36,6 +37,7 @@ export function AuthPage() {
         <ThemeControl />
         <form className="auth-card" onSubmit={submit} aria-busy={busy} noValidate={false}>
           <div><h2>{title}</h2>
+            {connecting && <p className="notice" role="note">Sign in to connect an app (like ChatGPT) to your Vellum design systems. You'll confirm access on the next screen.</p>}
             <p className="muted">{setup ? "This first account becomes the admin." : mode === "register" ? "Free account, active right away. You'll add your own AI provider token in Settings." : "Welcome back to your workspace."}</p></div>
           {mode === "register" && <label>Name<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required autoFocus autoComplete="name" aria-describedby={err} /></label>}
           <label>Email<input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required autoFocus={mode === "login"} autoComplete="email" aria-describedby={err} aria-invalid={!!error || undefined} /></label>

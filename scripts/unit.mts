@@ -18,6 +18,9 @@ import { contentCsp } from "../src/content/index";
 import { htmlToOutline } from "../src/worker/services/uploads";
 import { renderDeck } from "../src/shared/render/index";
 import { resolveTheme, readPref } from "../src/client/theme/theme";
+import { applyTokensPatch, applyRulesPatch, TokensPatchSchema, RulesPatchSchema, validateDesignSystem, contrast } from "../src/shared/dsSchema";
+import { guidelines, GUIDELINE_TOPICS } from "../src/shared/guidelines";
+import { validRedirectUri, redirectMatches, parseScopes } from "../src/worker/mcp/oauth";
 
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${extra ? "  " + extra : ""}`); if (!ok) failed++; };
@@ -310,5 +313,26 @@ check("generated decks use their own design-system tokens, never the app theme",
   const pw = withPrintScript("<html><body><p>x</p></body></html>");
   check("export: print view auto-prints after fonts are ready, inside one script", /fonts\.ready/.test(pw) && /print\(\)/.test(pw) && pw.endsWith("</body></html>") && /script-src 'unsafe-inline'/.test(PRINT_CSP) && /connect-src 'none'/.test(PRINT_CSP));
   void png;
+}
+// ---------- PT-8: MCP design-system schema, validation, OAuth helpers ----------
+{
+  const { tokens, notes } = applyTokensPatch(DESIGN_PRESETS[1].tokens, { colors: { accent: "#123456" }, typography: { headingFont: "Helvetica Neue" } });
+  check("mcp: patch merges onto the preset, other tokens kept", tokens.colors.accent === "#123456" && tokens.colors.background === DESIGN_PRESETS[1].tokens.colors.background);
+  check("mcp: unknown font mapped + noted", tokens.typography.headingFont !== "Helvetica Neue" && notes.length === 1 && DesignTokensSchema.safeParse(tokens).success);
+  check("mcp: patch schema strict (unknown key, logo URL)", !TokensPatchSchema.safeParse({ colors: { foo: "#fff" } }).success && !TokensPatchSchema.safeParse({ logo: { lightUrl: "https://x" } }).success);
+  check("mcp: chart palette bounds", !TokensPatchSchema.safeParse({ colors: { chart: ["#fff"] } }).success && TokensPatchSchema.safeParse({ colors: { chart: ["#fff", "#000", "#f00"] } }).success);
+  check("mcp: rules limits", !RulesPatchSchema.safeParse({ do: Array(13).fill("x") }).success && !RulesPatchSchema.safeParse({ components: [{ name: "x" }] }).success);
+  const merged = applyRulesPatch({ do: ["a"], dont: ["b"] }, { do: [] });
+  check("mcp: rules lists replace whole, others kept", Array.isArray(merged.do) && (merged.do as unknown[]).length === 0 && (merged.dont as string[])[0] === "b");
+  check("mcp: contrast black/white = 21", Math.round(contrast("#000000", "#ffffff")) === 21);
+  const errs = DESIGN_PRESETS.flatMap((p) => validateDesignSystem({ tokens: p.tokens, rules: {}, description: p.description }).issues.filter((i) => i.level === "error").map((i) => `${p.name}: ${i.message}`));
+  check("mcp: all presets pass the contrast errors", errs.length === 0, errs.join(" | "));
+  const bad = validateDesignSystem({ tokens: { ...DESIGN_PRESETS[0].tokens, colors: { ...DESIGN_PRESETS[0].tokens.colors, text: "#222222", background: "#111111" } } });
+  check("mcp: low contrast is an error with a path", !bad.ok && bad.issues.some((i) => i.path === "colors.text" && i.level === "error"));
+  check("mcp: every guideline topic renders", GUIDELINE_TOPICS.every((t) => guidelines(t).length > 100) && guidelines("all").length > 3000);
+  check("mcp: redirect URIs", validRedirectUri("https://chatgpt.com/connector_platform_oauth_redirect") && validRedirectUri("http://127.0.0.1:1234/cb") && validRedirectUri("cursor.app://cb")
+    && !validRedirectUri("http://example.com/cb") && !validRedirectUri("javascript:alert(1)") && !validRedirectUri("https://x.example/#f") && !validRedirectUri("data:text/html,x"));
+  check("mcp: loopback port may differ, path may not", redirectMatches(["http://127.0.0.1/cb"], "http://127.0.0.1:5555/cb") && !redirectMatches(["http://127.0.0.1/cb"], "http://127.0.0.1:5555/other") && !redirectMatches(["https://a.example/cb"], "https://a.example/cb2"));
+  check("mcp: scopes parse", parseScopes("")!.length === 2 && parseScopes("design_systems:read")!.join() === "design_systems:read" && parseScopes("admin") === null && parseScopes("openid offline_access")!.length === 2);
 }
 process.exit(failed ? 1 : 0);

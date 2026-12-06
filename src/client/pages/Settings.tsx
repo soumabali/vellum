@@ -3,6 +3,7 @@ import { api } from "../api";
 import { useAuth } from "../App";
 import { ThemeControl, useConfirm } from "../ui";
 import { usePref } from "../theme/theme";
+import { ConnectedApps } from "./ConnectedApps";
 
 export function SettingsPage() {
   const { state, refresh } = useAuth();
@@ -28,7 +29,7 @@ export function SettingsPage() {
   };
   return (
     <div className="page narrow-page">
-      <header className="page-head"><div><h1>Settings</h1><p className="muted">Appearance, the AI provider for the studio chat, and your account.</p></div></header>
+      <header className="page-head"><div><h1>Settings</h1><p className="muted">Appearance, the AI provider for the studio chat, connected apps and your account.</p></div></header>
       <Appearance />
       <form className="card form" onSubmit={save} aria-labelledby="ai-h">
         <div><h3 id="ai-h">AI provider</h3><p className="muted small">Any OpenAI-compatible API works.</p></div>
@@ -60,6 +61,7 @@ export function SettingsPage() {
         <div className="row end"><button className="primary" disabled={busy}>{busy ? "Testing connection…" : "Save & test"}</button></div>
         {s?.lastTestedAt && <p className="muted small">Last tested {new Date(s.lastTestedAt).toLocaleString()} · {s.lastTestOk ? "OK" : "failed"}</p>}
       </form>
+      <ConnectedApps />
       {state.user?.role !== "admin" && <DeleteAccount onDone={refresh} />}
     </div>
   );

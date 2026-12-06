@@ -13,7 +13,10 @@ export const KNOWN_CRAWLERS: RegExp[] = [
 ];
 
 export const crawlerPolicy: MiddlewareHandler<AppEnv> = async (c, next) => {
-  if (c.env.BLOCK_KNOWN_CRAWLERS === "true") {
+  // MCP / OAuth endpoints are called by AI clients on the user's behalf (e.g. ChatGPT-User): never blocked here.
+  const p = c.req.path;
+  const mcpPath = p === "/mcp" || p.startsWith("/mcp/") || p.startsWith("/oauth/") || p.startsWith("/.well-known/oauth-") || p.startsWith("/preview/ds/");
+  if (c.env.BLOCK_KNOWN_CRAWLERS === "true" && !mcpPath) {
     const ua = c.req.header("user-agent") ?? "";
     if (KNOWN_CRAWLERS.some((r) => r.test(ua))) return c.text("Forbidden", 403);
   }

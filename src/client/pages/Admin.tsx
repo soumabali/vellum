@@ -13,7 +13,7 @@ export function AdminPage() {
   return (
     <div className="page">
       <header className="page-head">
-        <div><h1>Admin</h1><p className="muted">Accounts, impersonation (read-only, 30 minutes), audit log, ingest insights and global design systems.</p></div>
+        <div><h1>Admin</h1><p className="muted">Accounts, impersonation (read-only, 30 minutes), audit log (including MCP), ingest insights and every user's design systems.</p></div>
       </header>
       <div className="tabs" role="tablist">
         {([["users", "Users"], ["audit", "Audit log"], ["insights", "Insights"], ["systems", "Design systems"]] as const).map(([k, l]) => (
@@ -97,20 +97,26 @@ function Users() {
 const ACTIONS: Record<string, string> = {
   "impersonate.start": "Started viewing as", "impersonate.stop": "Stopped viewing as", "user.disable": "Disabled", "user.enable": "Enabled",
   "user.role": "Changed role of", "user.reset_password": "Reset password of", "user.self_delete": "Deleted own account", "design_system.promote": "Promoted design system to global", "design_system.demote": "Made design system private",
+  "design_system.make_global": "Copied as Vellum template", "mcp.grant": "MCP: connected app", "mcp.grant.revoke": "MCP: disconnected app", "mcp.pat.create": "MCP: created access token", "mcp.pat.revoke": "MCP: revoked access token", "mcp.denied": "MCP: denied (scope)",
 };
+const actionLabel = (a: string) => ACTIONS[a] ?? (a.startsWith("mcp.tool.") ? `MCP: ${a.slice(9)}` : a);
 function Audit() {
   const [rows, setRows] = useState<any[] | null>(null);
-  useEffect(() => { api("/admin/audit").then((r) => setRows(r.entries)); }, []);
+  const [filter, setFilter] = useState("");
+  useEffect(() => { setRows(null); api(`/admin/audit${filter ? `?action=${encodeURIComponent(filter)}` : ""}`).then((r) => setRows(r.entries)); }, [filter]);
   return (
     <div className="card flush table-wrap">
+      <div className="toolbar"><label className="row small">Show<select value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter audit log">
+        <option value="">Everything</option><option value="mcp.">MCP (connected apps)</option><option value="mcp.tool.">MCP tool calls</option><option value="impersonate.">Impersonation</option><option value="user.">User changes</option><option value="design_system.">Design systems</option>
+      </select></label><span className="muted small" role="status">{rows ? `${rows.length} entries` : "Loading…"}</span></div>
       <table className="admin-table">
         <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Details</th></tr></thead>
         <tbody>
           {rows?.map((e) => (
-            <tr key={e.id}><td className="small">{when(e.createdAt)}</td><td>{e.actorEmail || "—"}</td><td>{ACTIONS[e.action] ?? e.action}</td><td>{e.targetEmail || e.meta?.name || "—"}</td>
+            <tr key={e.id}><td className="small">{when(e.createdAt)}</td><td>{e.actorEmail || "—"}</td><td>{actionLabel(e.action)}</td><td>{e.targetEmail || e.meta?.name || "—"}</td>
               <td className="small muted">{e.meta && Object.keys(e.meta).length ? Object.entries(e.meta).map(([k, v]) => `${k}: ${String(v)}`).join(" · ") : ""}{e.ip ? ` · ${e.ip}` : ""}</td></tr>
           ))}
-          {rows?.length === 0 && <tr><td colSpan={5} className="muted">No admin actions yet.</td></tr>}
+          {rows?.length === 0 && <tr><td colSpan={5} className="muted">No entries.</td></tr>}
         </tbody>
       </table>
     </div>
@@ -140,22 +146,61 @@ function Insights() {
   );
 }
 
+const DS_FILTERS = [["all", "All"], ["mcp", "Connected apps"], ["ingest", "Imported"], ["templates", "Vellum templates"], ["global", "Global"]] as const;
 function Systems() {
   const [rows, setRows] = useState<any[] | null>(null);
-  const load = () => api("/admin/design-systems").then((r) => setRows(r.designSystems));
-  useEffect(() => { load(); }, []);
-  const toggle = async (d: any) => { await api(`/admin/design-systems/${d.id}/visibility`, { body: { visibility: d.visibility === "global" ? "private" : "global" } }); load(); };
+  const [q, setQ] = useState("");
+  const [f, setF] = useState<(typeof DS_FILTERS)[number][0]>("all");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [preview, setPreview] = useState<{ name: string; html: string } | null>(null);
+  const { ask, node: confirmNode } = useConfirm();
+  const load = (query = q) => api(`/admin/design-systems?q=${encodeURIComponent(query)}`).then((r) => setRows(r.designSystems));
+  useEffect(() => { const t = setTimeout(() => load(q), 200); return () => clearTimeout(t); }, [q]);
+  const shown = rows?.filter((d) => f === "all" || (f === "mcp" && d.origin === "mcp") || (f === "ingest" && d.source === "ingest") || (f === "templates" && d.vellumOwned) || (f === "global" && d.visibility === "global"));
+  const run = async (fn: () => Promise<unknown>, ok: string) => { setMsg(null); try { await fn(); setMsg({ ok: true, text: ok }); await load(); } catch (e) { setMsg({ ok: false, text: (e as Error).message }); } };
+  const makeGlobal = async (d: any) => {
+    if (!(await ask({ title: `Make "${d.name}" global?`, body: `Vellum gets its own copy, visible to every user as a template. ${d.email}'s later edits or deletion won't affect it, and they'll see a "Used as template" badge.${d.templateUsedAt ? " This design system was already copied once; this makes another copy." : ""}`, confirmLabel: "Make global copy" }))) return;
+    run(() => api(`/admin/design-systems/${d.id}/make-global`, { method: "POST" }), `"${d.name}" copied as a Vellum template`);
+  };
+  const toggle = (d: any) => run(() => api(`/admin/design-systems/${d.id}/visibility`, { body: { visibility: d.visibility === "global" ? "private" : "global" } }), d.visibility === "global" ? `"${d.name}" hidden from users` : `"${d.name}" is global again`);
+  const show = async (d: any) => {
+    const res = await fetch("/api/design-systems/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tokens: d.tokens }) });
+    setPreview({ name: d.name, html: await res.text() });
+  };
   return (
-    <div className="grid cards">
-      {rows?.length === 0 && <Empty icon="palette" title="No imported or global design systems yet" />}
-      {rows?.map((d) => (
-        <div key={d.id} className="ds-card">
-          <Swatches tokens={d.tokens} />
-          <div className="deck-meta col"><b>{d.name}</b><span className="muted small">{d.email} · {d.source === "ingest" ? "imported" : "manual"}</span>
-            <div className="row between"><span className={`badge ${d.visibility === "global" ? "ok" : ""}`}><Icon name={d.visibility === "global" ? "layers" : "lock"} size={12} />{d.visibility === "global" ? "Global" : "Private"}</span>
-              <button className="small" onClick={() => toggle(d)} aria-label={`${d.visibility === "global" ? "Make private" : "Promote to global"}: ${d.name}`}>{d.visibility === "global" ? "Make private" : "Promote to global"}</button></div></div>
-        </div>
-      ))}
+    <div className="stack">
+      <div className="toolbar card">
+        <input className="search" type="search" placeholder="Search by name or owner email" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search design systems" />
+        <div className="segmented" role="radiogroup" aria-label="Filter">{DS_FILTERS.map(([k, l]) => <label key={k} className={f === k ? "on" : ""}><input type="radio" name="ds-filter" checked={f === k} onChange={() => setF(k)} />{l}</label>)}</div>
+        <span className="muted small" role="status">{shown ? `${shown.length} of ${rows!.length}` : "Loading…"}</span>
+      </div>
+      <p className="muted small">Every user's design systems, including ones made from connected apps (MCP). Users are told admins can see them. "Make global" creates a Vellum-owned copy; the owner's original stays theirs.</p>
+      {msg && <div className={msg.ok ? "success" : "error"} role={msg.ok ? "status" : "alert"}>{msg.text}</div>}
+      {shown?.length === 0 && <Empty icon="palette" title="No design systems match" />}
+      <div className="grid cards">
+        {shown?.map((d) => (
+          <div key={d.id} className="ds-card">
+            <Swatches tokens={d.tokens} />
+            <div className="deck-meta col"><b>{d.name}</b><span className="muted small">{d.vellumOwned ? "Vellum template" : d.email} · v{d.activeVersion}{d.versionCount > 1 ? ` of ${d.versionCount}` : ""} · {when(d.updatedAt)}</span>
+              <div className="pills">
+                {d.origin === "mcp" && <em className="pill"><Icon name="plug" size={12} />Connected app</em>}
+                {d.source === "ingest" && <em className="pill">Imported</em>}
+                {d.draftVersion && <em className="pill">Draft v{d.draftVersion}</em>}
+                {d.vellumOwned && <em className="pill accent">Vellum template</em>}
+                {!d.vellumOwned && d.visibility === "global" && <em className="pill accent">Global (owner's)</em>}
+                {d.templateUsedAt && <em className="pill accent"><Icon name="sparkles" size={12} />Used as template</em>}
+              </div>
+              <div className="row end">
+                <button className="ghost small" onClick={() => show(d)} aria-label={`Preview ${d.name}`}><Icon name="eye" size={16} />Preview</button>
+                {d.vellumOwned || d.visibility === "global"
+                  ? <button className="small" onClick={() => toggle(d)}>{d.visibility === "global" ? "Make private" : "Make global"}</button>
+                  : <button className="small" onClick={() => makeGlobal(d)} aria-label={`Make global copy of ${d.name}`}><Icon name="copy-plus" size={16} />Make global</button>}
+              </div></div>
+          </div>
+        ))}
+      </div>
+      {preview && <Dialog title={`Preview: ${preview.name}`} wide onClose={() => setPreview(null)}><iframe title={`Preview of ${preview.name}`} className="preview-frame" srcDoc={preview.html} sandbox="allow-scripts" /></Dialog>}
+      {confirmNode}
     </div>
   );
 }

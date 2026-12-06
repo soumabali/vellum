@@ -13,6 +13,7 @@ import { SettingsPage } from "./pages/Settings";
 import { AdminPage } from "./pages/Admin";
 import { ImportPage } from "./pages/Import";
 import { IngestPage } from "./pages/Ingest";
+import { ConsentPage } from "./pages/Consent";
 
 type AuthState = { user: User | null; needsSetup: boolean; registrationOpen: boolean; impersonation: { admin: User; expiresAt: string } | null };
 const AuthCtx = createContext<{ state: AuthState; refresh: () => Promise<void> }>(null!);
@@ -39,7 +40,7 @@ export function App() {
   if (!state) return <div className="center-screen muted" role="status"><Mark size={32} title="Loading Vellum" /></div>;
   return (
     <AuthCtx.Provider value={{ state, refresh }}>
-      {!state.user ? <AuthPage /> : (
+      {!state.user ? <AuthPage /> : location.pathname === "/oauth/authorize" ? <ConsentPage /> : (
         <div className={`app-root${state.impersonation ? " impersonating" : ""}`}>
           {state.impersonation && <ImpersonationBanner />}
           <Routes>

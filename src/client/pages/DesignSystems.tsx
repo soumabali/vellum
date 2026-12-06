@@ -52,7 +52,9 @@ export function DesignSystemsPage() {
         {shown?.map((d) => (
           <Link key={d.id} to={`/design-systems/${d.id}`} className="ds-card">
             <Swatches tokens={d.tokens} />
-            <div className="deck-meta"><span className="t"><b>{d.name}</b><span>{d.tokens.typography.headingFont} / {d.tokens.typography.bodyFont}</span></span>{d.visibility === "global" ? <em className="pill accent">{d.owned ? "Global · yours" : "Global"}</em> : d.source === "ingest" ? <em className="pill">Imported</em> : null}</div>
+            <div className="deck-meta"><span className="t"><b>{d.name}</b><span>{d.tokens.typography.headingFont} / {d.tokens.typography.bodyFont}</span></span><span className="pills">{d.visibility === "global" ? <em className="pill accent">{d.vellumOwned ? "Vellum template" : d.owned ? "Global · yours" : "Global"}</em> : d.source === "ingest" ? <em className="pill">Imported</em> : d.origin === "mcp" ? <em className="pill" title="Created from a connected app (MCP)">Connected app</em> : null}
+              {d.owned && d.draftVersion ? <em className="pill accent" title="A connected app saved a draft. Open to review and activate.">Draft v{d.draftVersion}</em> : null}
+              {d.owned && d.templateUsedAt ? <em className="pill" title="A Vellum admin copied this as a template for everyone">Used as template</em> : null}</span></div>
           </Link>
         ))}
       </div>

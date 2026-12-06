@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { count, desc, eq, ilike, or, sql, isNull } from "drizzle-orm";
+import { count, desc, eq, ilike, like, or, sql, isNull } from "drizzle-orm";
+import { recordCreate } from "../services/dsVersions";
 import type { AppEnv } from "../env";
 import { schema } from "../db";
 import { hashPassword, randomToken } from "../lib/crypto";
@@ -76,7 +77,9 @@ admin.post("/users/:id/impersonate", async (c) => {
 });
 
 admin.get("/audit", async (c) => {
-  const rows = await c.var.db.select().from(schema.auditLog).orderBy(desc(schema.auditLog.createdAt)).limit(Math.min(500, Number(c.req.query("limit") ?? 200) || 200));
+  const prefix = (c.req.query("action") ?? "").trim().slice(0, 60).replace(/[%_\\]/g, "");
+  const rows = await c.var.db.select().from(schema.auditLog).where(prefix ? like(schema.auditLog.action, `${prefix}%`) : undefined)
+    .orderBy(desc(schema.auditLog.createdAt)).limit(Math.min(500, Number(c.req.query("limit") ?? 200) || 200));
   return c.json({ entries: rows });
 });
 
@@ -86,13 +89,36 @@ admin.get("/insights", async (c) => {
   return c.json({ insights: rows.map((r) => ({ ...r.note, userEmail: r.email ?? "(deleted user)" })) });
 });
 
-/** Design systems that are global or came from an ingest (candidates for promotion). */
+/** Every user's design systems (app, ingest and MCP-made), newest first. Owners are told admins can see them. */
 admin.get("/design-systems", async (c) => {
+  const q = (c.req.query("q") ?? "").trim().slice(0, 100);
+  const versions = c.var.db.select({ dsId: schema.designSystemVersions.designSystemId, n: count().as("n") }).from(schema.designSystemVersions).groupBy(schema.designSystemVersions.designSystemId).as("versions");
   const rows = await c.var.db.select({ id: schema.designSystems.id, name: schema.designSystems.name, description: schema.designSystems.description, visibility: schema.designSystems.visibility,
-    source: schema.designSystems.source, tokens: schema.designSystems.tokens, updatedAt: schema.designSystems.updatedAt, email: schema.users.email })
-    .from(schema.designSystems).innerJoin(schema.users, eq(schema.users.id, schema.designSystems.userId))
-    .where(or(eq(schema.designSystems.visibility, "global"), eq(schema.designSystems.source, "ingest"))).orderBy(desc(schema.designSystems.updatedAt)).limit(300);
-  return c.json({ designSystems: rows });
+    source: schema.designSystems.source, origin: schema.designSystems.origin, vellumOwned: schema.designSystems.vellumOwned, templateSourceId: schema.designSystems.templateSourceId,
+    templateUsedAt: schema.designSystems.templateUsedAt, activeVersion: schema.designSystems.activeVersion, draftVersion: schema.designSystems.draftVersion,
+    tokens: schema.designSystems.tokens, updatedAt: schema.designSystems.updatedAt, createdAt: schema.designSystems.createdAt, userId: schema.designSystems.userId,
+    email: schema.users.email, ownerName: schema.users.name, versionCount: versions.n })
+    .from(schema.designSystems).innerJoin(schema.users, eq(schema.users.id, schema.designSystems.userId)).leftJoin(versions, eq(versions.dsId, schema.designSystems.id))
+    .where(q ? or(ilike(schema.designSystems.name, `%${q}%`), ilike(schema.users.email, `%${q}%`)) : undefined)
+    .orderBy(desc(schema.designSystems.updatedAt)).limit(500);
+  return c.json({ designSystems: rows.map((r) => ({ ...r, versionCount: Number(r.versionCount ?? 1) })) });
+});
+
+/** "Make global": a Vellum-owned copy (owned by the acting admin), so the owner's later edits or deletion don't affect it. */
+admin.post("/design-systems/:id/make-global", async (c) => {
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "Not found" }, 404);
+  const [src] = await c.var.db.select().from(schema.designSystems).where(eq(schema.designSystems.id, id)).limit(1);
+  if (!src) return c.json({ error: "Not found" }, 404);
+  if (src.vellumOwned) return c.json({ error: "This is already a Vellum template." }, 400);
+  const [copy] = await c.var.db.insert(schema.designSystems).values({
+    userId: c.var.user.id, name: src.name.slice(0, 80), description: src.description, tokens: src.tokens, tokensVersion: src.tokensVersion, rules: src.rules,
+    visibility: "global", source: src.source, origin: "app", vellumOwned: true, templateSourceId: src.id,
+  }).returning();
+  await recordCreate(c.var.db, copy, "template", `Copied from ${src.id}`);
+  await c.var.db.update(schema.designSystems).set({ templateUsedAt: new Date() }).where(eq(schema.designSystems.id, src.id));
+  await audit(c, "design_system.make_global", { userId: src.userId, id: src.id }, { name: src.name, copyId: copy.id });
+  return c.json({ designSystem: copy });
 });
 
 const Visibility = z.object({ visibility: z.enum(["private", "global"]) });

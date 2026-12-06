@@ -24,9 +24,13 @@ export function DesignSystemEditor() {
   const [dirty, setDirty] = useState(false);
   const [packs, setPacks] = useState<{ id: string; name: string; kinds: string[] }[]>([]);
   const slideRef = useRef(0);
+  const [versions, setVersions] = useState<any[]>([]);
+  const [viewing, setViewing] = useState<any>(null);
+  const loadVersions = () => api(`/design-systems/${id}/versions`).then((r) => setVersions(r.versions)).catch(() => setVersions([]));
+  const load = () => api(`/design-systems/${id}`).then((r) => { setDs(r.designSystem); setTokens(r.designSystem.tokens); setDirty(false); setViewing(null); if (r.designSystem.owned !== false) loadVersions(); });
 
   useEffect(() => {
-    api(`/design-systems/${id}`).then((r) => { setDs(r.designSystem); setTokens(r.designSystem.tokens); });
+    load();
     api("/assets/catalog").then((r) => setPacks(r.packs.filter((p: any) => p.kinds.includes("icon"))));
     const onMsg = (e: MessageEvent) => { if (e.data?.type === "vellum:slide") slideRef.current = e.data.index; };
     addEventListener("message", onMsg);
@@ -48,6 +52,20 @@ export function DesignSystemEditor() {
     try { await api(`/design-systems/${id}`, { method: "PUT", body: { name: ds.name, description: ds.description, tokens } }); setDirty(false); setMsg("Saved"); setTimeout(() => setMsg(""), 1800); }
     catch (e) { setMsg((e as Error).message); }
   };
+  const draft = ds.draftVersion ? versions.find((v) => v.version === ds.draftVersion) : null;
+  const view = (v: any) => { if (dirty) { setMsg("Save or undo your changes first"); return; } setViewing(v); setTokens(v.tokens); };
+  const back = () => { setViewing(null); setTokens(ds.tokens); };
+  const activate = async (v: any) => {
+    const isDraft = v.version === ds.draftVersion;
+    if (!(await ask({ title: isDraft ? `Activate draft v${v.version}?` : `Restore version ${v.version}?`, body: isDraft ? "New presentations will use it. Existing presentations keep their snapshot." : "It becomes the active version again (saved as a new version). A pending draft stays pending.", confirmLabel: isDraft ? "Activate" : "Restore" }))) return;
+    try { await api(`/design-systems/${id}/versions/${v.version}/activate`, { method: "POST" }); setMsg(isDraft ? "Draft activated" : `Version ${v.version} restored`); await load(); } catch (e) { setMsg((e as Error).message); }
+  };
+  const discard = async () => {
+    if (!(await ask({ title: "Discard the draft?", body: "It stays in the version history, but is no longer pending.", confirmLabel: "Discard draft", danger: true }))) return;
+    try { await api(`/design-systems/${id}/draft/discard`, { method: "POST" }); setMsg("Draft discarded"); await load(); } catch (e) { setMsg((e as Error).message); }
+  };
+  const sourceLabel = (v: any) => ({ backfill: "Before history", create: "Created", app: "Edited in Vellum", mcp: `From ${v.createdBy || "a connected app"}`, restore: v.note || "Restored", ingest: "From HTML import", template: "Vellum template copy" } as Record<string, string>)[v.source] ?? v.source;
+  const rules = viewing ? viewing.rules : ds.rules;
   const remove = async () => { if (await ask({ title: "Delete this design system?", body: "Existing presentations keep their snapshot.", confirmLabel: "Delete", danger: true })) { await api(`/design-systems/${id}`, { method: "DELETE" }); nav("/design-systems"); } };
   const upload = async (kind: "logo_light" | "logo_dark", file: File) => {
     const form = new FormData(); form.append("file", file); form.append("kind", kind);
@@ -76,8 +94,24 @@ export function DesignSystemEditor() {
     <div className="editor">
       <div className="editor-form">
         <div className="row between"><button className="ghost small" onClick={() => nav("/design-systems")}><Icon name="arrow-left" size={16} />Design systems</button><span className="muted small" role="status">{msg}</span></div>
-        <input className="title-input" value={ds.name} onChange={(e) => { setDs({ ...ds, name: e.target.value }); setDirty(true); }} />
-        <textarea className="desc" rows={2} value={ds.description} onChange={(e) => { setDs({ ...ds, description: e.target.value }); setDirty(true); }} placeholder="What is this system for?" />
+        {(ds.origin === "mcp" || ds.templateUsedAt || ds.vellumOwned) && <div className="row">
+          {ds.origin === "mcp" && <span className="pill"><Icon name="plug" size={12} />Made with a connected app</span>}
+          {ds.templateUsedAt && <span className="pill accent" title="A Vellum admin copied this design system as a template for everyone. Your edits don't change that copy."><Icon name="sparkles" size={12} />Used as a Vellum template</span>}
+          {ds.vellumOwned && <span className="pill accent">Vellum template</span>}
+        </div>}
+        {draft && !viewing && ds.owned !== false && (
+          <div className="draft-banner" role="status">
+            <div><b>Draft v{draft.version} is waiting</b><span className="muted small">{sourceLabel(draft)}{draft.note ? ` · ${draft.note}` : ""} · {new Date(draft.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. Presentations use v{ds.activeVersion} until you activate it.</span></div>
+            <div className="row"><button className="small" onClick={() => view(draft)}><Icon name="eye" size={16} />Preview</button><button className="small ghost" onClick={discard}>Discard</button><button className="small primary" onClick={() => activate(draft)}>Activate</button></div>
+          </div>)}
+        {viewing && (
+          <div className="draft-banner viewing" role="status">
+            <div><b>Previewing version {viewing.version}{viewing.version === ds.draftVersion ? " (draft)" : viewing.version === ds.activeVersion ? " (active)" : ""}</b><span className="muted small">{sourceLabel(viewing)}. Read-only; activate or restore to use it.</span></div>
+            <div className="row"><button className="small ghost" onClick={back}><Icon name="arrow-left" size={16} />Back to active</button>{viewing.version !== ds.activeVersion && <button className="small primary" onClick={() => activate(viewing)}>{viewing.version === ds.draftVersion ? "Activate" : "Restore"}</button>}</div>
+          </div>)}
+        <fieldset className="plain" disabled={!!viewing}>
+        <input className="title-input" value={viewing ? viewing.name : ds.name} onChange={(e) => { setDs({ ...ds, name: e.target.value }); setDirty(true); }} />
+        <textarea className="desc" rows={2} value={viewing ? viewing.description : ds.description} onChange={(e) => { setDs({ ...ds, description: e.target.value }); setDirty(true); }} placeholder="What is this system for?" />
 
         <section><h4>Colors</h4>
           <div className="colors"><Color path="colors.background" label="Background" /><Color path="colors.surface" label="Surface / cards" /><Color path="colors.text" label="Text" /><Color path="colors.muted" label="Muted text" /><Color path="colors.accent" label="Accent" /><Color path="colors.accentContrast" label="Text on accent" /></div>
@@ -125,14 +159,25 @@ export function DesignSystemEditor() {
           <label>Footer text<input value={tokens.chrome.footerText} maxLength={80} onChange={(e) => up("chrome.footerText", e.target.value)} placeholder="e.g. Confidential · Acme" /></label>
           <div className="two"><Sel path="background.texture" label="Background texture" options={["none", "glow", "grain", "dots", "grid"]} /><Check path="background.accentSlides" label="Accent color on section & closing slides" /></div>
         </section>
-        {ds.owned === false
+        </fieldset>
+        {viewing ? null : ds.owned === false
           ? <div className="notice sticky-actions">Global design system (read-only). Use it for new presentations; changes here are not saved.</div>
           : <div className="row between sticky-actions"><button className="danger ghost" onClick={remove}>Delete</button><button className="primary" onClick={save} disabled={!dirty}>{dirty ? "Save design system" : "Saved"}</button></div>}
-        {Array.isArray(ds.rules?.do) && (
-          <details className="rules-box"><summary>Rules inferred from the HTML import</summary>
-            {(["typography", "layout", "do", "dont"] as const).map((k) => Array.isArray(ds.rules[k]) && ds.rules[k].length > 0 && <div key={k}><h4>{{ typography: "Typography", layout: "Layout", do: "Do", dont: "Don't" }[k]}</h4><ul>{ds.rules[k].map((r: string, i: number) => <li key={i}>{r}</li>)}</ul></div>)}
-          </details>
-        )}
+        {(["typography", "layout", "do", "dont", "voice"] as const).some((k) => Array.isArray(rules?.[k]) && rules[k].length > 0) || (Array.isArray(rules?.components) && rules.components.length > 0) ? (
+          <details className="rules-box"><summary>Rules & components</summary>
+            {(["typography", "layout", "do", "dont", "voice"] as const).map((k) => Array.isArray(rules[k]) && rules[k].length > 0 && <div key={k}><h4>{{ typography: "Typography", layout: "Layout", do: "Do", dont: "Don't", voice: "Voice" }[k]}</h4><ul>{rules[k].map((r: string, i: number) => <li key={i}>{r}</li>)}</ul></div>)}
+            {Array.isArray(rules.components) && rules.components.length > 0 && <div><h4>Components</h4><ul>{rules.components.map((c: any, i: number) => <li key={i}><b>{c.name}</b>: {c.description}{c.usage ? <span className="muted"> ({c.usage})</span> : null}</li>)}</ul></div>}
+          </details>) : null}
+        {ds.owned !== false && versions.length > 0 && (
+          <details className="rules-box versions"><summary><Icon name="history" size={16} />Version history ({versions.length})</summary>
+            <ol className="version-list">{versions.map((v) => (
+              <li key={v.version} className={viewing?.version === v.version ? "on" : ""}>
+                <div><b>v{v.version}</b>{v.version === ds.activeVersion && <span className="pill accent">Active</span>}{v.version === ds.draftVersion && <span className="pill">Draft</span>}
+                  <span className="muted small">{sourceLabel(v)}{v.note && v.source !== "restore" ? ` · ${v.note}` : ""} · {new Date(v.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</span></div>
+                <div className="row"><button className="ghost small" onClick={() => view(v)} aria-label={`Preview version ${v.version}`}>Preview</button>
+                  {v.version !== ds.activeVersion && <button className="ghost small" onClick={() => activate(v)}>{v.version === ds.draftVersion ? "Activate" : "Restore"}</button>}</div>
+              </li>))}</ol>
+          </details>)}
       </div>
       <div className="editor-preview">
         <div className="muted small">Live preview on a sample deck · click inside and use ← → to browse slides</div>
