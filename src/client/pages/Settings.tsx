@@ -1,12 +1,78 @@
 import { useEffect, useState } from "react";
+import { Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../App";
-import { ThemeControl, useConfirm } from "../ui";
+import { Icon, ThemeControl, useConfirm } from "../ui";
+import type { IconName } from "../ui/icons.gen";
 import { usePref } from "../theme/theme";
 import { ConnectedApps } from "./ConnectedApps";
 
+const SECTIONS: { to: string; label: string; icon: IconName; hint: string }[] = [
+  { to: "/settings/general", label: "General", icon: "user", hint: "Appearance, account and chat text size" },
+  { to: "/settings/ai", label: "AI provider", icon: "sparkles", hint: "Model, base URL and API token" },
+  { to: "/settings/mcp", label: "MCP", icon: "plug", hint: "Connected apps and personal access tokens" },
+];
+
+/** /settings redirects to General; /settings#mcp keeps the old Connected apps deep link. */
+function SettingsRedirect() {
+  const loc = useLocation();
+  if (loc.hash === "#mcp") return <Navigate to="/settings/mcp" replace />;
+  return <Navigate to="/settings/general" replace />;
+}
+
 export function SettingsPage() {
+  return (
+    <div className="page settings-page">
+      <header className="page-head"><div><h1>Settings</h1><p className="muted">Appearance, the AI provider for the studio chat, connected apps and your account.</p></div></header>
+      <div className="settings-layout">
+        <nav className="settings-nav" aria-label="Settings sections">
+          {SECTIONS.map((s) => (
+            <NavLink key={s.to} to={s.to}>
+              <Icon name={s.icon} size={18} />
+              <span className="nav-text"><span className="label">{s.label}</span><span className="hint muted small">{s.hint}</span></span>
+            </NavLink>
+          ))}
+        </nav>
+        <div className="settings-body">
+          <Routes>
+            <Route index element={<SettingsRedirect />} />
+            <Route path="general" element={<GeneralSettings />} />
+            <Route path="ai" element={<AiSettings />} />
+            <Route path="mcp" element={<ConnectedApps />} />
+            <Route path="*" element={<Navigate to="/settings/general" replace />} />
+          </Routes>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function GeneralSettings() {
   const { state, refresh } = useAuth();
+  return (
+    <>
+      <Appearance />
+      <Account />
+      {state.user?.role !== "admin" && <DeleteAccount onDone={refresh} />}
+    </>
+  );
+}
+
+function Account() {
+  const { state } = useAuth();
+  const u = state.user!;
+  return (
+    <section className="card form" aria-labelledby="acct-h">
+      <div><h3 id="acct-h">Account</h3><p className="muted small">Your name and email were set when you created the account.</p></div>
+      <div className="setting">
+        <div><b>{u.name}</b><span className="muted small">{u.email}</span></div>
+        {u.role === "admin" && <em className="pill accent">Admin</em>}
+      </div>
+    </section>
+  );
+}
+
+function AiSettings() {
   const [s, setS] = useState<any>(null);
   const [form, setForm] = useState({ model: "", baseUrl: "https://api.openai.com/v1", token: "", apiMode: "chat_completions", capabilities: {} as any });
   const [status, setStatus] = useState<{ ok: boolean; msg: string } | null>(null);
@@ -28,42 +94,36 @@ export function SettingsPage() {
     finally { setBusy(false); }
   };
   return (
-    <div className="page narrow-page">
-      <header className="page-head"><div><h1>Settings</h1><p className="muted">Appearance, the AI provider for the studio chat, connected apps and your account.</p></div></header>
-      <Appearance />
-      <form className="card form" onSubmit={save} aria-labelledby="ai-h">
-        <div><h3 id="ai-h">AI provider</h3><p className="muted small">Any OpenAI-compatible API works.</p></div>
-        <label>Model name<input value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder="gpt-6-luna" required /></label>
-        <label>Base URL<input value={form.baseUrl} onChange={(e) => setForm({ ...form, baseUrl: e.target.value })} placeholder="https://api.openai.com/v1" required /></label>
-        <label>API token
-          <input type="password" autoComplete="off" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} placeholder={s?.hasToken ? `Saved token ••••${s.tokenLast4} (leave empty to keep)` : "sk-…"} required={!s?.hasToken} />
-          <span className="muted small">Encrypted at rest. It is never sent back to the browser, logged, or included in published decks.</span>
-        </label>
-        <details>
-          <summary>Advanced: API mode & capabilities</summary>
-          <label>API mode<select value={form.apiMode} onChange={(e) => setForm({ ...form, apiMode: e.target.value })}>
-            <option value="chat_completions">Chat Completions (/v1/chat/completions), most compatible</option>
-            <option value="responses">Responses (/v1/responses), tools with reasoning</option>
-          </select></label>
-          <label>Reasoning effort<select value={form.capabilities.reasoningEffort ?? ""} onChange={(e) => cap("reasoningEffort", e.target.value || null)}>
-            <option value="">Don't send</option><option value="none">none</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option>
-          </select><span className="muted small">gpt-6-luna: function calling on Chat Completions requires "none". Use Responses mode for tools with reasoning.</span></label>
-          <div className="two">
-            <label className="check"><input type="checkbox" checked={form.capabilities.structuredOutputs ?? true} onChange={(e) => cap("structuredOutputs", e.target.checked)} />Structured outputs (JSON schema)</label>
-            <label className="check"><input type="checkbox" checked={form.capabilities.tools ?? true} onChange={(e) => cap("tools", e.target.checked)} />Function calling (file/slide/icon tools)</label>
-            <label className="check"><input type="checkbox" checked={form.capabilities.vision ?? true} onChange={(e) => cap("vision", e.target.checked)} />Image input</label>
-            <label className="check"><input type="checkbox" checked={form.capabilities.promptCacheKey ?? false} onChange={(e) => cap("promptCacheKey", e.target.checked)} />Send prompt_cache_key</label>
-          </div>
-          <label>Soft input limit (tokens per request)<input type="number" min={8000} max={1000000} value={form.capabilities.softInputLimit ?? 200000} onChange={(e) => cap("softInputLimit", Number(e.target.value))} />
-            <span className="muted small">Context is trimmed to stay under this. gpt-6-luna bills prompts over 272K input tokens at 2x.</span></label>
-        </details>
-        {status && <div className={status.ok ? "success" : "error"} role={status.ok ? "status" : "alert"}>{status.msg}</div>}
-        <div className="row end"><button className="primary" disabled={busy}>{busy ? "Testing connection…" : "Save & test"}</button></div>
-        {s?.lastTestedAt && <p className="muted small">Last tested {new Date(s.lastTestedAt).toLocaleString()} · {s.lastTestOk ? "OK" : "failed"}</p>}
-      </form>
-      <ConnectedApps />
-      {state.user?.role !== "admin" && <DeleteAccount onDone={refresh} />}
-    </div>
+    <form className="card form" onSubmit={save} aria-labelledby="ai-h">
+      <div><h3 id="ai-h">AI provider</h3><p className="muted small">Any OpenAI-compatible API works.</p></div>
+      <label>Model name<input value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder="gpt-6-luna" required /></label>
+      <label>Base URL<input value={form.baseUrl} onChange={(e) => setForm({ ...form, baseUrl: e.target.value })} placeholder="https://api.openai.com/v1" required /></label>
+      <label>API token
+        <input type="password" autoComplete="off" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} placeholder={s?.hasToken ? `Saved token ••••${s.tokenLast4} (leave empty to keep)` : "sk-…"} required={!s?.hasToken} />
+        <span className="muted small">Encrypted at rest. It is never sent back to the browser, logged, or included in published decks.</span>
+      </label>
+      <details>
+        <summary>Advanced: API mode & capabilities</summary>
+        <label>API mode<select value={form.apiMode} onChange={(e) => setForm({ ...form, apiMode: e.target.value })}>
+          <option value="chat_completions">Chat Completions (/v1/chat/completions), most compatible</option>
+          <option value="responses">Responses (/v1/responses), tools with reasoning</option>
+        </select></label>
+        <label>Reasoning effort<select value={form.capabilities.reasoningEffort ?? ""} onChange={(e) => cap("reasoningEffort", e.target.value || null)}>
+          <option value="">Don't send</option><option value="none">none</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option>
+        </select><span className="muted small">gpt-6-luna: function calling on Chat Completions requires "none". Use Responses mode for tools with reasoning.</span></label>
+        <div className="two">
+          <label className="check"><input type="checkbox" checked={form.capabilities.structuredOutputs ?? true} onChange={(e) => cap("structuredOutputs", e.target.checked)} />Structured outputs (JSON schema)</label>
+          <label className="check"><input type="checkbox" checked={form.capabilities.tools ?? true} onChange={(e) => cap("tools", e.target.checked)} />Function calling (file/slide/icon tools)</label>
+          <label className="check"><input type="checkbox" checked={form.capabilities.vision ?? true} onChange={(e) => cap("vision", e.target.checked)} />Image input</label>
+          <label className="check"><input type="checkbox" checked={form.capabilities.promptCacheKey ?? false} onChange={(e) => cap("promptCacheKey", e.target.checked)} />Send prompt_cache_key</label>
+        </div>
+        <label>Soft input limit (tokens per request)<input type="number" min={8000} max={1000000} value={form.capabilities.softInputLimit ?? 200000} onChange={(e) => cap("softInputLimit", Number(e.target.value))} />
+          <span className="muted small">Context is trimmed to stay under this. gpt-6-luna bills prompts over 272K input tokens at 2x.</span></label>
+      </details>
+      {status && <div className={status.ok ? "success" : "error"} role={status.ok ? "status" : "alert"}>{status.msg}</div>}
+      <div className="row end"><button className="primary" disabled={busy}>{busy ? "Testing connection…" : "Save & test"}</button></div>
+      {s?.lastTestedAt && <p className="muted small">Last tested {new Date(s.lastTestedAt).toLocaleString()} · {s.lastTestOk ? "OK" : "failed"}</p>}
+    </form>
   );
 }
 

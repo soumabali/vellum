@@ -199,7 +199,7 @@ export const TOOLS: Tool[] = [
       const hit = (s: string) => !words.length || words.some((w) => s.toLowerCase().includes(w));
       const results = [
         ...rows.filter((r) => hit(`${r.name} ${r.description}`)).map((r) => ({ id: `ds:${r.id}`, title: `Design system: ${r.name}`, url: `${ctx.origin}/design-systems/${r.id}` })),
-        ...GUIDELINE_TOPICS.filter((t) => hit(`${t} guideline guidelines design ${guidelines(t).slice(0, 400)}`)).map((t) => ({ id: `guide:${t}`, title: `Vellum guidelines: ${t}`, url: `${ctx.origin}/settings#mcp` })),
+        ...GUIDELINE_TOPICS.filter((t) => hit(`${t} guideline guidelines design ${guidelines(t).slice(0, 400)}`)).map((t) => ({ id: `guide:${t}`, title: `Vellum guidelines: ${t}`, url: `${ctx.origin}/settings/mcp` })),
       ].slice(0, 30);
       return ok({ results });
     },
@@ -211,7 +211,7 @@ export const TOOLS: Tool[] = [
     run: async (ctx, a: { id: string }) => {
       const [kind, ref] = [a.id.split(":")[0], a.id.slice(a.id.indexOf(":") + 1)];
       if (kind === "guide" && (GUIDELINE_TOPICS as readonly string[]).includes(ref)) {
-        const doc = { id: a.id, title: `Vellum guidelines: ${ref}`, text: guidelines(ref as (typeof GUIDELINE_TOPICS)[number]), url: `${ctx.origin}/settings#mcp`, metadata: { kind: "guideline" } };
+        const doc = { id: a.id, title: `Vellum guidelines: ${ref}`, text: guidelines(ref as (typeof GUIDELINE_TOPICS)[number]), url: `${ctx.origin}/settings/mcp`, metadata: { kind: "guideline" } };
         return ok(doc, JSON.stringify(doc));
       }
       if (kind === "ds" && uuid.safeParse(ref).success) {

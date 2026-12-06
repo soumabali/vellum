@@ -227,11 +227,12 @@ check("ingest preview: AI proposal + deterministic extraction", r.status === 200
 check("extraction includes linked CSS (box-shadow from theme.css)", ing.extracted.layout && JSON.stringify(ing.ingest.proposal.rules).length > 10);
 const contentUrl = ing.contentUrl;
 const contentOrigin = new URL(contentUrl).origin;
+const appHost = new URL(BASE).host;
 check("uploaded HTML is served from a separate origin", contentOrigin !== new URL(BASE).origin);
 res = await fetch(contentUrl);
 const served = await res.text();
 const csp = res.headers.get("content-security-policy") ?? "";
-check("content origin: strict CSP with sandbox + frame-ancestors app origin", res.status === 200 && /sandbox allow-scripts/.test(csp) && !/allow-same-origin/.test(csp) && /frame-ancestors [^;]*127\.0\.0\.1:8787/.test(csp) && /form-action 'none'/.test(csp) && /connect-src 'self'/.test(csp));
+check("content origin: strict CSP with sandbox + frame-ancestors app origin", res.status === 200 && /sandbox allow-scripts/.test(csp) && !/allow-same-origin/.test(csp) && new RegExp(`frame-ancestors [^;]*${appHost.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(csp) && /form-action 'none'/.test(csp) && /connect-src 'self'/.test(csp));
 check("content origin: noindex + nosniff", /noindex/.test(res.headers.get("x-robots-tag") ?? "") && res.headers.get("x-content-type-options") === "nosniff");
 check("big data: URI moved to an R2 asset; side CSS rewritten", served.includes('src="assets/inline-1.png"') && served.includes('href="assets/theme.css"') && !served.includes(png.slice(0, 200)));
 const assetRes = await fetch(contentUrl.replace(/index\.html$/, "assets/inline-1.png"));

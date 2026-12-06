@@ -299,7 +299,7 @@ export function StudioPage() {
                 <p>{error.msg}</p>
                 {error.code === "ai_not_configured" ? (
                   <div className="row">
-                    <Link className="btn small primary" to="/settings">Open Settings</Link>
+                    <Link className="btn small primary" to="/settings/ai">Open Settings</Link>
                     <button className="small ghost" disabled={readOnly} onClick={() => act(() => api(`/presentations/${id}/sample`, { method: "POST" }), "Sample deck inserted")}>Insert sample deck</button>
                   </div>
                 ) : error.retry ? (

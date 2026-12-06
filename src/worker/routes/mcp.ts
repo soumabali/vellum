@@ -41,7 +41,7 @@ oauthConsent.post("/authorize", async (c) => {
   return c.json({ redirect: r.ok.back({ code }) });
 });
 
-/** Settings › Connected apps / MCP. */
+/** Settings › MCP. */
 export const mcpSettings = new Hono<AppEnv>();
 mcpSettings.get("/connections", async (c) => {
   const now = new Date();

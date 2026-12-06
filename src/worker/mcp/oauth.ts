@@ -142,7 +142,7 @@ oauth.use("*", async (c, next) => {
 
 const prm = (c: Context<AppEnv>) => c.json({
   resource: resourceUrl(c), authorization_servers: [issuer(c)], scopes_supported: [...SCOPES], bearer_methods_supported: ["header"],
-  resource_name: "Vellum design systems", resource_documentation: `${issuer(c)}/settings#mcp`,
+  resource_name: "Vellum design systems", resource_documentation: `${issuer(c)}/settings/mcp`,
 });
 oauth.get("/.well-known/oauth-protected-resource", prm);
 oauth.get("/.well-known/oauth-protected-resource/mcp", prm);
@@ -157,7 +157,7 @@ const asMeta = (c: Context<AppEnv>) => {
     // Client ID Metadata Documents are accepted when a client sends one, but not advertised: ChatGPT's document sits behind
     // bot protection that refuses Worker fetches (403), and an advertised CIMD makes ChatGPT skip DCR. DCR always works.
     client_id_metadata_document_supported: false, authorization_response_iss_parameter_supported: true,
-    service_documentation: `${iss}/settings#mcp`,
+    service_documentation: `${iss}/settings/mcp`,
   });
 };
 oauth.get("/.well-known/oauth-authorization-server", asMeta);

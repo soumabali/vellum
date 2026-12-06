@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../App";
 import { Icon, Logo, ThemeControl } from "../ui";
@@ -56,7 +57,7 @@ export function ConsentPage() {
             <li><Icon name="shield" size={16} />Only your own design systems. No presentations, account settings or admin tools.</li>
             {hasWrite && <li><Icon name="history" size={16} />Edits are saved as draft versions. Your decks keep the active version until you activate a draft in Vellum.</li>}
             <li><Icon name="eye" size={16} />Vellum admins can see all design systems, including ones made through this connection, and may copy good ones as Vellum templates.</li>
-            <li><Icon name="x" size={16} />You can disconnect at any time in Settings › Connected apps.</li>
+            <li><Icon name="x" size={16} />You can disconnect at any time in <Link to="/settings/mcp">Settings › Connected apps</Link>.</li>
           </ul>
           <p className="muted small">After you allow, you return to <b>{info.client.host}</b>.</p>
           {error && <div className="error" role="alert">{error}</div>}

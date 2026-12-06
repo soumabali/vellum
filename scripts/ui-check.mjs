@@ -49,7 +49,7 @@ try {
   // Responsive: no horizontal page overflow; mobile single panel.
   for (const [w, h, dpr] of [[360, 780, 1], [768, 1024, 1], [1024, 768, 1], [1440, 900, 1], [1920, 1080, 1], [720, 450, 2]]) {
     await b.size(w, h, dpr);
-    for (const path of ["/", `/studio/${DECK}`, "/settings", "/design-systems"]) {
+    for (const path of ["/", `/studio/${DECK}`, "/settings", "/settings/general", "/settings/ai", "/settings/mcp", "/design-systems"]) {
       await b.go(path, 1500);
       const [sw, iw] = await b.ev(`[document.documentElement.scrollWidth, innerWidth]`);
       if (sw > iw) check(`no horizontal overflow ${path} @${w}px${dpr > 1 ? " (200% zoom of 1440)" : ""}`, false, `${sw}>${iw}`);
@@ -64,7 +64,7 @@ try {
       check(`mobile studio title is not truncated @${w}px`, t[0] <= t[1] + 1 && t[2] > t[3] * 0.8, t.join("/"));
     }
   }
-  check("no horizontal overflow at 360/768/1024/1440/1920 and 200% zoom (dashboard, studio, settings, design systems)", true);
+  check("no horizontal overflow at 360/768/1024/1440/1920 and 200% zoom (dashboard, studio, settings sub menus, design systems)", true);
 
   // Studio: split layout, generated preview unaffected by theme, draft survives navigation, Shift+Enter, Escape closes dialog.
   await b.size(1600, 960);
@@ -142,6 +142,34 @@ try {
   await b.ev(`fetch("/api/settings/theme",{method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({theme:"dark"})}).then(r=>r.status)`);
   await b.ev(`localStorage.setItem("vellum-theme","light");1`); await b.go("/", 2500);
   check("account theme wins over a stale local value; local value is only the pre-paint fallback", (await b.ev(`document.documentElement.dataset.theme + "/" + localStorage.getItem("vellum-theme")`)) === "dark/dark");
+
+  // Settings sub menus: each section has its own URL; /settings and /settings#mcp keep working.
+  await b.size(1440, 900);
+  await b.go("/settings", 1800);
+  check("/settings redirects to /settings/general", (await b.ev(`location.pathname`)) === "/settings/general");
+  check("General shows Appearance and Account", await b.ev(`!!document.getElementById("ap-h") && !!document.getElementById("acct-h") && !!document.querySelector('[aria-label="Theme"]')`));
+  const nav = await b.ev(`[...document.querySelectorAll(".settings-nav a")].map((a)=>({href:a.getAttribute("href"),cur:a.getAttribute("aria-current"),label:a.querySelector(".label")?.textContent.trim()}))`);
+  check("settings sub-nav lists General, AI provider and MCP", nav.map((x)=>x.label).join("|") === "General|AI provider|MCP", JSON.stringify(nav));
+  check("General is aria-current on /settings/general", nav.find((x)=>x.href==="/settings/general")?.cur === "page");
+  await b.go("/settings/ai", 1800);
+  check("AI provider page shows the token form", await b.ev(`!!document.getElementById("ai-h") && !!document.querySelector('form[aria-labelledby="ai-h"] input[type=password]')`));
+  check("AI provider is aria-current on /settings/ai", (await b.ev(`document.querySelector('.settings-nav a[href="/settings/ai"]')?.getAttribute("aria-current")`)) === "page");
+  await b.go("/settings/mcp", 1800);
+  check("MCP page shows Connected apps and the server URL", await b.ev(`!!document.getElementById("mcp-h") && !!document.getElementById("mcp-url")`));
+  check("MCP is aria-current on /settings/mcp", (await b.ev(`document.querySelector('.settings-nav a[href="/settings/mcp"]')?.getAttribute("aria-current")`)) === "page");
+  await b.go("/settings#mcp", 2000);
+  check("/settings#mcp redirects to /settings/mcp", (await b.ev(`location.pathname`)) === "/settings/mcp");
+  // Keyboard: sub-nav links are in tab order and Enter activates them.
+  await b.size(1440, 900);
+  await b.go("/settings/general", 1500);
+  await b.ev(`document.querySelector('.settings-nav a[href="/settings/ai"]').focus();1`);
+  await b.key("Enter"); await wait(800);
+  check("keyboard: Enter on AI provider nav opens /settings/ai", (await b.ev(`location.pathname`)) === "/settings/ai");
+  await b.size(360, 780);
+  await b.go("/settings/general", 1500);
+  const mobileNav = await b.ev(`(()=>{const n=document.querySelector(".settings-nav");const cs=getComputedStyle(n);return {dir:cs.flexDirection,hints:[...n.querySelectorAll(".hint")].every((h)=>getComputedStyle(h).display==="none"),overflow:document.documentElement.scrollWidth<=innerWidth}})()`);
+  check("mobile settings sub-nav is a horizontal tab row without hints or overflow", mobileNav.dir === "row" && mobileNav.hints && mobileNav.overflow, JSON.stringify(mobileNav));
+  await b.size(1440, 900);
 
   // Dashboard card menu.
   await b.go("/", 2200);

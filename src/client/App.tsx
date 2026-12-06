@@ -121,7 +121,7 @@ function Shell() {
             <Route path="/" element={<PresentationsPage />} />
             <Route path="/design-systems" element={<DesignSystemsPage />} />
             <Route path="/design-systems/:id" element={<DesignSystemEditor />} />
-            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/settings/*" element={<SettingsPage />} />
             <Route path="/import" element={<ImportPage />} />
             <Route path="/ingests/:id" element={<IngestPage />} />
             {isAdmin && <Route path="/admin" element={<AdminPage />} />}

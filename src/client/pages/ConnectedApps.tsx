@@ -10,7 +10,7 @@ type Data = { mcpUrl: string; grants: Grant[]; tokens: Pat[] };
 const when = (s: string | null) => (s ? new Date(s).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "never");
 const scopeText = (s: string[]) => (s.includes("design_systems:write") ? "Read + create/edit drafts" : "Read only");
 
-/** Settings › Connected apps / MCP: the MCP URL, ChatGPT steps, OAuth grants and personal access tokens. */
+/** Settings › MCP: the MCP URL, ChatGPT steps, OAuth grants and personal access tokens. */
 export function ConnectedApps() {
   const { state } = useAuth();
   const readOnly = !!state.impersonation;
@@ -22,7 +22,6 @@ export function ConnectedApps() {
   const { flash: show, node: toastNode } = useToast();
   const load = () => api<Data>("/mcp/connections").then(setD).catch((e) => setErr((e as Error).message));
   useEffect(() => { load(); }, []);
-  useEffect(() => { if (location.hash === "#mcp") document.getElementById("mcp")?.scrollIntoView(); }, [d]);
   const copy = async (text: string, what: string) => { try { await navigator.clipboard.writeText(text); show(`${what} copied`); } catch { show("Copy failed: select the text and copy it manually"); } };
   const revokeGrant = async (g: Grant) => {
     if (!(await ask({ title: `Disconnect ${g.clientName}?`, body: "Its access stops immediately. You can connect it again later.", confirmLabel: "Disconnect", danger: true }))) return;
