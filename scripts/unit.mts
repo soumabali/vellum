@@ -19,6 +19,8 @@ import { htmlToOutline } from "../src/worker/services/uploads";
 import { renderDeck } from "../src/shared/render/index";
 import { resolveTheme, readPref } from "../src/client/theme/theme";
 import { applyTokensPatch, applyRulesPatch, TokensPatchSchema, RulesPatchSchema, validateDesignSystem, contrast } from "../src/shared/dsSchema";
+import { MAX_MESSAGE_CHARS, messageLengthError, messageTooLong } from "../src/shared/chatLimits";
+import { buildMessages } from "../src/worker/ai/context";
 import { guidelines, GUIDELINE_TOPICS } from "../src/shared/guidelines";
 import { validRedirectUri, redirectMatches, parseScopes } from "../src/worker/mcp/oauth";
 
@@ -335,4 +337,28 @@ check("generated decks use their own design-system tokens, never the app theme",
   check("mcp: loopback port may differ, path may not", redirectMatches(["http://127.0.0.1/cb"], "http://127.0.0.1:5555/cb") && !redirectMatches(["http://127.0.0.1/cb"], "http://127.0.0.1:5555/other") && !redirectMatches(["https://a.example/cb"], "https://a.example/cb2"));
   check("mcp: scopes parse", parseScopes("")!.length === 2 && parseScopes("design_systems:read")!.join() === "design_systems:read" && parseScopes("admin") === null && parseScopes("openid offline_access")!.length === 2);
 }
+
+{
+  check("chat: default limit is 50,000 characters", MAX_MESSAGE_CHARS === 50_000);
+  check("chat: empty and over-limit errors name the actual limit", messageLengthError("") === "Message is empty." && messageLengthError("x".repeat(MAX_MESSAGE_CHARS + 1)) === messageTooLong(MAX_MESSAGE_CHARS + 1) && messageTooLong(9000).includes("9000") && messageTooLong(9000).includes("50000") && !messageLengthError("ok") && !messageLengthError("x".repeat(MAX_MESSAGE_CHARS)));
+  const long = "Engineering Transformation 2027\n" + "A".repeat(10_000);
+  const built = buildMessages({
+    systemPrefix: "sys", doc: emptyDocument(), tokens: DESIGN_PRESETS[0].tokens, activeSlideIds: [],
+    summary: "", recent: [], files: [], userText: long, softInputLimit: 200_000,
+  });
+  const requestOf = (built: { messages: { content: string | { type: string; text?: string }[] }[] }) => {
+    const last = built.messages.at(-1)!;
+    const text = typeof last.content === "string" ? last.content : last.content.find((p) => p.type === "text")?.text ?? "";
+    return text.match(/<request>([\s\S]*)<\/request>/)?.[1] ?? "";
+  };
+  check("chat: a 10k-character outline is passed to the model in full (no hidden truncation)", requestOf(built) === long, `got ${requestOf(built).length}`);
+  const cap = "B".repeat(MAX_MESSAGE_CHARS);
+  const built2 = buildMessages({
+    systemPrefix: "sys", doc: emptyDocument(), tokens: DESIGN_PRESETS[0].tokens, activeSlideIds: [],
+    summary: "older summary", recent: [{ role: "user", content: "hi" }, { role: "assistant", content: "hello" }], files: [], userText: cap, softInputLimit: 200_000,
+  });
+  check("chat: a message at the 50,000 limit is still passed in full; context shedding never cuts the request", requestOf(built2) === cap, `got ${requestOf(built2).length}`);
+}
+
 process.exit(failed ? 1 : 0);
+

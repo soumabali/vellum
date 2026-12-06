@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { MAX_MESSAGE_CHARS } from "../../shared/chatLimits";
 import { ICONS, type IconName } from "./icons.gen";
 import { useTheme, type ThemePref } from "../theme/theme";
 
@@ -159,4 +160,12 @@ export function ActionMenu({ label, items, icon = "ellipsis", className = "" }: 
       })}</div>}
     </div>
   );
+}
+
+
+/** Shown when a prompt is approaching or over MAX_MESSAGE_CHARS. Hidden well below the limit. */
+export function CharCount({ length, max = MAX_MESSAGE_CHARS }: { length: number; max?: number }) {
+  if (length < max * 0.8) return null;
+  const over = length > max;
+  return <span className={`char-count${over ? " over" : ""}`} aria-live="polite">{length.toLocaleString()} / {max.toLocaleString()}</span>;
 }

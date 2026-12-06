@@ -219,6 +219,26 @@ const spa = await fetch(`${BASE}/`);
 check("studio HTML also has noindex header", /noindex/.test(spa.headers.get("x-robots-tag") ?? ""));
 check("no sitemap", (await fetch(`${BASE}/sitemap.xml`)).status === 404);
 
+
+// Long outlines (PT-9): the previous 8,000 character cap rejected a ~9,000 character 12-slide brief.
+const longOutline = (n = 9500) => {
+  let s = "# Engineering Transformation 2027\n## From Traditional Development Team to Business-Driven Engineering Organization\n\n";
+  let i = 0;
+  while (s.length < n) s += `${++i}. AI is accelerating software development and reducing repetitive engineering work.\n`;
+  return s.slice(0, n);
+};
+const longPrompt = longOutline(9500);
+const longDeck = await call("/api/presentations", { body: { title: "Engineering Transformation 2027", designSystemId: dsId } });
+const longChat = await call(`/api/presentations/${longDeck.json.presentation.id}/chat`, { body: { text: longPrompt } });
+check("9.5k-character outline is accepted on the chat path and generates slides", longChat.status === 200 && (longChat.json.presentation?.document?.slides?.length ?? 0) >= 1, `status=${longChat.status} ${longChat.json.error ?? ""} slides=${longChat.json.presentation?.document?.slides?.length}`);
+const stored = (longChat.json.messages ?? []).find((m) => m.role === "user")?.content;
+check("chat stores the 9.5k outline in full (no hidden truncation)", stored === longPrompt, `stored=${stored?.length}`);
+const over = await call(`/api/presentations/${longDeck.json.presentation.id}/chat`, { body: { text: "x".repeat(50_001) } });
+check("over-limit chat is rejected with the actual limit in the error", over.status === 400 && /50001/.test(over.json.error ?? "") && /50000/.test(over.json.error ?? "") && /too long/i.test(over.json.error ?? ""), over.json.error);
+const emptyMsg = await call(`/api/presentations/${longDeck.json.presentation.id}/chat`, { body: { text: "   " } });
+check("empty chat is rejected as empty, not as too long", emptyMsg.status === 400 && /empty/i.test(emptyMsg.json.error ?? "") && !/too long/i.test(emptyMsg.json.error ?? ""), emptyMsg.json.error);
+if (process.env.E2E_CLEANUP) await call(`/api/presentations/${longDeck.json.presentation.id}`, { method: "DELETE" });
+
 // Unpublish -> draft not public again
 const un = await call(`/api/presentations/${pid}/unpublish`, { method: "POST" });
 check("unpublish", un.status === 200 && (await fetch(`${BASE}/p/${slug}`)).status === 404);

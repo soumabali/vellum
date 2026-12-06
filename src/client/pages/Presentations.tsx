@@ -3,7 +3,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { useAuth, useSearch } from "../App";
 import { Swatches } from "./DesignSystems";
-import { ActionMenu, Dialog, Empty, Icon, StatusPill, STATUS_META, useConfirm } from "../ui";
+import { ActionMenu, CharCount, Dialog, Empty, Icon, StatusPill, STATUS_META, useConfirm } from "../ui";
+import { messageLengthError } from "../../shared/chatLimits";
 import { queueFirstPrompt } from "./studioDraft";
 
 type Row = { id: string; title: string; slug: string; status: "draft" | "public" | "password" | "deleted"; updatedAt: string; slideCount: number; colors: any; sourceKind: string; purgeAt: string | null };
@@ -109,6 +110,8 @@ function CreateFromPrompt({ systems, name, readOnly, onAdvanced }: { systems: DS
     e?.preventDefault();
     const prompt = text.trim();
     if (!prompt || !dsId || busy) return;
+    const tooLong = messageLengthError(prompt);
+    if (tooLong) { setError(tooLong); return; }
     setBusy(true); setError("");
     const title = prompt.split("\n")[0].replace(/^(create|make|build|write)\s+(me\s+)?(a|an)\s+/i, "").slice(0, 80).trim() || "Untitled presentation";
     try {
@@ -130,7 +133,8 @@ function CreateFromPrompt({ systems, name, readOnly, onAdvanced }: { systems: DS
           ) : <span className="muted small">You need a design system first. <Link to="/design-systems">Create one</Link>.</span>}
           <div className="spacer" />
           <button type="button" className="ghost small" onClick={onAdvanced}>Blank presentation</button>
-          <button className="primary" disabled={!text.trim() || !dsId || busy || readOnly}>{busy ? "Creating…" : "Start creating"}<Icon name="arrow-up" size={16} /></button>
+          <CharCount length={text.length} />
+          <button className="primary" disabled={!text.trim() || !dsId || busy || readOnly || !!messageLengthError(text)}>{busy ? "Creating…" : "Start creating"}<Icon name="arrow-up" size={16} /></button>
         </div>
       </form>
       {error && <div className="error" role="alert">{error}</div>}

@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { useAuth } from "../App";
-import { ActionMenu, Dialog, Icon, Mark, StatusPill, useConfirm, useToast, type MenuItem } from "../ui";
+import { ActionMenu, CharCount, Dialog, Icon, Mark, StatusPill, useConfirm, useToast, type MenuItem } from "../ui";
+import { messageLengthError } from "../../shared/chatLimits";
 import { usePref } from "../theme/theme";
 import { loadDraft, saveDraft, takeFirstPrompt } from "./studioDraft";
 
@@ -93,6 +94,8 @@ export function StudioPage() {
   async function send(override?: string) {
     const msg = (override ?? text).trim();
     if (!msg || busy || !data) return;
+    const tooLong = messageLengthError(msg);
+    if (tooLong) { setError({ msg: tooLong }); return; }
     setBusy(true); setError(null);
     if (override === undefined) setText("");
     setNearBottom(true);
@@ -322,12 +325,13 @@ export function StudioPage() {
                 <label className="icon-btn" title="Send a screenshot or reference image with this message (image input)"><Icon name="image" size={16} />Image<input type="file" disabled={readOnly} accept="image/png,image/jpeg,image/webp" onChange={(e) => { const f = e.target.files?.[0]; if (f) attachImage(f); e.target.value = ""; }} /></label>
                 <label className="icon-btn" title="Upload a photo to place on a slide"><Icon name="image-plus" size={16} />Slide photo<input type="file" disabled={readOnly} accept="image/png,image/jpeg,image/webp,image/gif" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadSlideImage(f); e.target.value = ""; }} /></label>
                 <div className="spacer" />
+                <CharCount length={text.length} />
                 {slides.length > 0 && (
                   <select value={scope} onChange={(e) => setScope(e.target.value as "slide" | "deck")} aria-label="Which slides a message focuses on" title="A hint only. If your message says “all slides”, “semua slide” or names a slide, Vellum widens to match.">
                     <option value="slide">Focus: slide {cur + 1}</option><option value="deck">Focus: whole deck</option>
                   </select>
                 )}
-                <button className="primary send" disabled={busy || !text.trim() || readOnly} aria-label={busy ? "Generating" : "Send message"} title="Send (Enter). New line: Shift+Enter"><Icon name="arrow-up" /></button>
+                <button className="primary send" disabled={busy || !text.trim() || readOnly || !!messageLengthError(text)} aria-label={busy ? "Generating" : "Send message"} title="Send (Enter). New line: Shift+Enter"><Icon name="arrow-up" /></button>
               </div>
             </form>}
           </div></div>

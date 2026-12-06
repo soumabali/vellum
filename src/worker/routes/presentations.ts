@@ -1,3 +1,4 @@
+import { MAX_MESSAGE_CHARS, messageLengthError } from "../../shared/chatLimits";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { and, asc, desc, eq, isNull, isNotNull, lt } from "drizzle-orm";
@@ -233,13 +234,17 @@ presentations.post("/:id/restore", async (c) => {
 });
 
 // ---- chat ----
-const Chat = z.object({ text: z.string().trim().min(1).max(8000), activeSlideIds: z.array(z.string().max(40)).max(20).optional(), images: z.array(z.string().max(4_000_000)).max(2).optional() });
+const Chat = z.object({ text: z.string().trim().min(1).max(MAX_MESSAGE_CHARS), activeSlideIds: z.array(z.string().max(40)).max(20).optional(), images: z.array(z.string().max(4_000_000)).max(2).optional() });
 presentations.post("/:id/chat", async (c) => {
   const { db, user } = c.var;
   const p = await getOwned(db, user.id, c.req.param("id"));
   if (!p) return c.json({ error: "Not found" }, 404);
-  const body = Chat.safeParse(await c.req.json().catch(() => ({})));
-  if (!body.success) return c.json({ error: "Message is empty or too long." }, 400);
+  const raw = await c.req.json().catch(() => ({}));
+  const text = typeof (raw as { text?: unknown }).text === "string" ? (raw as { text: string }).text.trim() : "";
+  const lengthErr = messageLengthError(text);
+  if (lengthErr) return c.json({ error: lengthErr }, 400);
+  const body = Chat.safeParse({ ...(raw as object), text });
+  if (!body.success) return c.json({ error: "Invalid request" }, 400);
   const images = (body.data.images ?? []).filter((u) => /^data:image\/(png|jpeg|webp);base64,/.test(u));
   try {
     const r = await runChat(db, c.env, user, p, { text: body.data.text, activeSlideIds: body.data.activeSlideIds, imageDataUrls: images });

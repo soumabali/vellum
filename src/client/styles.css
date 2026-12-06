@@ -199,7 +199,7 @@ summary{cursor:pointer;font-weight:500;min-height:24px}
 .hello p{font-size:16px;line-height:26px}
 .create{background:var(--surface);border:1px solid var(--control);border-radius:var(--r-lg);padding:12px;display:flex;flex-direction:column;gap:8px}
 .create:focus-within{border-color:var(--focus)}
-.create textarea{border:0;background:transparent;font-size:16px;line-height:26px;resize:none;padding:4px 4px;min-height:78px}
+.create textarea{border:0;background:transparent;font-size:16px;line-height:26px;resize:none;padding:4px 4px;min-height:78px;max-height:240px;overflow-y:auto}
 .create textarea:focus-visible{outline:none}
 .create .row select{width:auto;min-height:36px;padding:6px 8px;font-size:13px}
 .create .row label{flex-direction:row;align-items:center;gap:8px;color:var(--muted);font-weight:400}
@@ -491,3 +491,7 @@ fieldset.plain{border:0;margin:0;padding:0;min-width:0;display:contents}
 .deck-meta .pills{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
 .ds-card .pills{display:flex;gap:4px;flex-wrap:wrap;margin:4px 0}.toolbar .segmented{flex-wrap:wrap}
 .editor-form>*,.editor-form fieldset.plain>*{flex-shrink:0}
+
+/* Prompt length (shown near the 50,000 character limit) */
+.char-count{font-size:12px;line-height:18px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.char-count.over{color:var(--danger);font-weight:600}

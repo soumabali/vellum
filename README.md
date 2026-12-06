@@ -65,8 +65,9 @@ node scripts/e2e-mcp.mjs   # 130 checks: MCP + OAuth 2.1 end to end with the off
                            # rotation/reuse, rate limits, impersonation block, least privilege, admin make-global, audit)
 node scripts/e2e-pt7.mjs   # 57 checks: per-user theme, duplicate, HTML/PDF export (incl. uploaded decks), always-dark public pages,
                            # server-side scope widening (needs dev + dev:content + mock:openai)
-node scripts/e2e.mjs       # 70 end-to-end checks: auth, settings test, design system, snapshot,
-                           # chat create + patch, undo/redo, freeform create/update/reject/repair,
+node scripts/e2e-prompt.mjs # long outlines (~9.5k) on the dashboard prompt and studio chat, plus the 50,000 character cap
+node scripts/e2e.mjs       # 74 end-to-end checks: auth, settings test, design system, snapshot,
+                           # chat create + patch (incl. 9.5k outlines), undo/redo, freeform create/update/reject/repair,
                            # save, publish (no external links, no-JS fallback), noindex, draft privacy
 npm run test:unit          # pure checks: every example/showcase slide validates on every preset, repair, fit,
                            # v1 -> v2 migration, deterministic prompt prefix
